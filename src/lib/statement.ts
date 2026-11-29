@@ -4,6 +4,7 @@
 // same statement for every unit without a second, drifting implementation.
 
 import { doubleBookedNights, occupancyPct, occupiedNights } from '@/lib/occupancy';
+import { classifyClashes } from '@/lib/overlap';
 import {
   loadBookings, loadExpenses, loadLeaseCharges, loadLeases, loadSettings, type Scope,
 } from '@/lib/storage';
@@ -120,6 +121,7 @@ function buildMonthly(
   pitiSplit?: PitiSplit,
   leases: Lease[] = [],
   leaseCharges: LeaseCharge[] = [],
+  clashingIds: ReadonlySet<string> = new Set(),
 ): MonthlyStatement {
   // Use string prefix to avoid timezone shifts from Date parsing
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
@@ -157,10 +159,21 @@ function buildMonthly(
   const occupied = occupiedNights(bookings, prefix);
   const doubleBooked = doubleBookedNights(bookings, prefix);
 
+  // Gross counts every stay in the books, including ones that cannot all be
+  // real. A stay clashing with another is either a cancellation nothing
+  // removed -- whose money was refunded -- or one half of a double booking,
+  // where one of the two guests is going to be turned away. Either way the
+  // revenue is not safe, and a total that says nothing about it reads as
+  // settled money.
+  const clashingRevenue = monthBookings
+    .filter(b => clashingIds.has(b.id))
+    .reduce((t, b) => t + b.income, 0);
+
   return {
     year,
     month,
     bookings: monthBookings,
+    clashingRevenue,
     totalNights,
     occupiedNights: occupied.size,
     doubleBookedNights: doubleBooked.size,
@@ -182,13 +195,20 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
     loadSettings(scope),
   ]);
 
+  // Computed once over the whole book rather than per month: a stay clashes
+  // with its neighbour regardless of which month either checked in.
+  const clashes = classifyClashes(allBookings);
+  const clashingIds = new Set(
+    [...clashes.sameChannel, ...clashes.crossChannel].map(b => b.id),
+  );
+
   const cleaningCostPerBooking = settings.cleaningFeePerBooking ?? 0;
   const pitiSplit = splitPiti(settings);
   const months: MonthlyStatement[] = [];
   for (let m = 1; m <= 12; m++) {
     months.push(buildMonthly(
       year, m, allBookings, allExpenses, settings.monthlyPITI, cleaningCostPerBooking, pitiSplit,
-      allLeases, allLeaseCharges,
+      allLeases, allLeaseCharges, clashingIds,
     ));
   }
 
@@ -200,6 +220,7 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
   let totalNights = 0;
   let occupied = 0;
   let doubleBooked = 0;
+  let clashingRevenue = 0;
   let leasedDays = 0;
   // Summed from the months rather than recomputed, so the year can never
   // disagree with the twelve figures it is made of
@@ -208,6 +229,7 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
   for (const ms of months) {
     totalNights += ms.totalNights;
     occupied += ms.occupiedNights;
+    clashingRevenue += ms.clashingRevenue;
     doubleBooked += ms.doubleBookedNights;
     leasedDays += ms.leasedDays;
     leaseRevenue += ms.leaseRevenue;
@@ -231,6 +253,7 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
     totalNights,
     occupiedNights: occupied,
     doubleBookedNights: doubleBooked,
+    clashingRevenue,
     leasedDays,
     avgOccupancyRate: months.slice(0, pitiMonths).reduce((s, m) => s + m.occupancyRate, 0) / pitiMonths,
     byPlatform,

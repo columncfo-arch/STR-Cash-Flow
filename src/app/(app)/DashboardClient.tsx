@@ -672,6 +672,19 @@ export default function DashboardClient() {
   const periodOccActual = periodOccMonths.length
     ? periodOccMonths.reduce((s, m) => s + m.occupancyRate, 0) / periodOccMonths.length
     : null;
+  // Revenue per available night, taken from its definition rather than as
+  // occupancy times rate. Those two only multiply out to it while they share a
+  // denominator, and they no longer do: occupancy counts the nights OF the
+  // month, while ADR divides by the nights of the stays that checked in during
+  // it -- deliberately different for a stay that runs past the month's end.
+  // Each month carries its own year, so a window spanning a year boundary gets
+  // the right February.
+  const periodAvailableNights = periodMonths.reduce(
+    (s, m) => s + new Date(m.year, m.mi + 1, 0).getDate(), 0,
+  );
+  const periodRevpar = periodAvailableNights > 0
+    ? periodGrossActual / periodAvailableNights
+    : null;
 
   /**
    * The selected layer through the month in progress, day by day.
@@ -1217,10 +1230,12 @@ export default function DashboardClient() {
         // The status judges the two together, as revenue per available night.
         // They trade against each other — a higher rate sells fewer nights — so
         // holding each to its own number calls a property behind for the very
-        // move that put it ahead. Their product is the figure neither lever can
-        // flatter on its own: raising the rate only helps while it costs fewer
-        // nights than it is worth.
-        const revpar = occ != null && adr != null ? (occ / 100) * adr : null;
+        // move that put it ahead. Revenue per available night is the figure
+        // neither lever can flatter on its own: raising the rate only helps
+        // while it costs fewer nights than it is worth. The plan stays a
+        // product of the two targets, which is how a plan is expressed, and is
+        // in the same unit as the actual.
+        const revpar = periodRevpar;
         const planRevpar = baseline != null && adrTarget != null ? (baseline / 100) * adrTarget : null;
         const revparPct = revpar != null && planRevpar != null && planRevpar > 0
           ? ((revpar - planRevpar) / planRevpar) * 100 : null;

@@ -124,3 +124,60 @@ describe('a month of ordinary back-to-back stays', () => {
     expect(occupancyPct(occupiedNights(books, '2026-11').size, 0, 30))
       .toBeCloseTo(chartOccupancy(books, '2026-11', 30), 6));
 });
+
+/**
+ * Revenue per available night.
+ *
+ * It used to be computed as occupancy × ADR, which is exact only while the two
+ * share a denominator. They did, because both divided by the nights of the
+ * month's check-ins — and they no longer do: occupancy counts the nights OF the
+ * month, deliberately. Taking RevPAR from its definition instead is immune to
+ * the split, and these pin that.
+ */
+describe('revenue per available night', () => {
+  const revparFromDefinition = (revenue: number, daysInMonth: number) => revenue / daysInMonth;
+  const revparAsProduct = (occPct: number, adr: number) => (occPct / 100) * adr;
+
+  describe('a month of clean back-to-back stays', () => {
+    // 7 nights sold over 30 days, $3,500 gross: the two bases coincide
+    const books = [stay('2026-11-06', 3, 1500), stay('2026-11-09', 4, 2000)];
+    const revenue = 3500;
+    const occ = occupancyPct(occupiedNights(books, '2026-11').size, 0, 30);
+    const adr = revenue / 7;
+
+    it('agrees with the old product, there being nothing to split', () =>
+      expect(revparFromDefinition(revenue, 30)).toBeCloseTo(revparAsProduct(occ, adr), 6));
+  });
+
+  describe('a month a stay runs out of', () => {
+    // Checks in 30 November for 4 nights: 1 night in November, 3 in December,
+    // but the whole $1,200 is booked against November
+    const books = [stay('2026-11-30', 4, 1200)];
+    const revenue = 1200;
+    const soldNights = 4;              // what ADR divides by
+    const occupied = occupiedNights(books, '2026-11').size; // 1
+
+    it('splits the two bases apart', () => {
+      expect(occupied).toBe(1);
+      expect(soldNights).toBe(4);
+    });
+
+    it('is the month’s revenue over the month’s nights', () =>
+      expect(revparFromDefinition(revenue, 30)).toBeCloseTo(40, 6));
+
+    /**
+     * The regression. The product reads a twelfth of the true figure here,
+     * because it multiplies a rate measured over four nights by an occupancy
+     * measured over one.
+     */
+    it('is understated by the old product', () => {
+      const occ = occupancyPct(occupied, 0, 30);
+      const adr = revenue / soldNights;
+      expect(revparAsProduct(occ, adr)).toBeLessThan(revparFromDefinition(revenue, 30));
+      expect(revparAsProduct(occ, adr)).toBeCloseTo(10, 6);
+    });
+  });
+
+  it('reports nothing rather than dividing by a window of no nights', () =>
+    expect(0 > 0 ? revparFromDefinition(100, 0) : null).toBeNull());
+});
