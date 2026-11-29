@@ -4,6 +4,7 @@
 // same statement for every unit without a second, drifting implementation.
 
 import { occupancyPct, occupiedNights } from '@/lib/occupancy';
+import { cleaningExpense } from '@/lib/cleaning';
 import {
   loadBookings, loadExpenses, loadLeaseCharges, loadLeases, loadSettings, type Scope,
 } from '@/lib/storage';
@@ -59,10 +60,12 @@ function buildPnL(
   for (const e of expenses) {
     expensesByCategory[e.category] = (expensesByCategory[e.category] ?? 0) + e.amount;
   }
-  // Auto-expense: cleaning cost per booking (set in Settings, separate from guest-facing fee)
-  if (cleaningCostPerBooking > 0) {
-    expensesByCategory.cleaning += cleaningCostPerBooking * bookings.length;
-  }
+  // Cleaning is either what was entered or the per-turnover rate from Settings,
+  // never the two added together -- and the rate skips cancellations, nobody
+  // having cleaned a room that was not occupied.
+  expensesByCategory.cleaning = cleaningExpense(
+    expenses.filter(e => e.category === 'cleaning'), cleaningCostPerBooking, bookings,
+  );
 
   const refunds = expensesByCategory.refund;
   const netRevenue = grossRevenue - platformFees - fastPayFees - taxRemitted - refunds;

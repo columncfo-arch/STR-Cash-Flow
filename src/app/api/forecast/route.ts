@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { cleaningExpense } from '@/lib/cleaning';
 import { allScopes, loadBookings, loadExpenses, loadSettings, type Scope } from '@/lib/storage';
 import { requireScope, unauthorized } from '@/lib/auth';
 import { ForecastYear, Expense } from '@/types';
@@ -51,13 +52,19 @@ function computeMonthActuals(
   // owner-remitted lodging tax (VRBO) goes in operating expenses, matching Dashboard treatment
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const ownerTaxes = mBookings.reduce((s: number, b: any) => s + (b.lodgingTaxOwnerRemits ?? 0), 0);
-  const cleaningAuto = cleaningFeePerBooking * mBookings.length;
   const mExpenses = expensesForMonth(allExpenses, prefix);
-  const manualExp = mExpenses.filter(e => e.category !== 'refund').reduce((s, e) => s + e.amount, 0);
+  // Cleaning comes from receipts where there are any, otherwise from the rate,
+  // so it is taken out of the manual total rather than added alongside it.
+  const cleaning = cleaningExpense(
+    mExpenses.filter(e => e.category === 'cleaning'), cleaningFeePerBooking, mBookings,
+  );
+  const manualExp = mExpenses
+    .filter(e => e.category !== 'refund' && e.category !== 'cleaning')
+    .reduce((s, e) => s + e.amount, 0);
   return {
     grossRevenue: gross,
     platformFees: svcFees + fastPayFees + taxRemitted,
-    operatingExpenses: manualExp + cleaningAuto + ownerTaxes,
+    operatingExpenses: manualExp + cleaning + ownerTaxes,
   };
 }
 
@@ -98,16 +105,22 @@ async function forecastFor(scope: Scope, horizon: number) {
       const taxRemitted = yrBookings.reduce((s, b) => s + (b.taxRemitted ?? 0) + (b.taxWithheld ?? 0), 0);
       // owner-remitted lodging tax (VRBO) goes in operating expenses, matching Dashboard treatment
       const ownerTaxes = yrBookings.reduce((s, b) => s + (b.lodgingTaxOwnerRemits ?? 0), 0);
-      const cleaningAuto = (settings.cleaningFeePerBooking ?? 0) * yrBookings.length;
       const yrExpenses = expensesForYear(allExpenses, yr);
-      const manualExpenses = yrExpenses.filter(e => e.category !== 'refund').reduce((s, e) => s + e.amount, 0);
+      const cleaning = cleaningExpense(
+        yrExpenses.filter(e => e.category === 'cleaning'),
+        settings.cleaningFeePerBooking ?? 0,
+        yrBookings,
+      );
+      const manualExpenses = yrExpenses
+        .filter(e => e.category !== 'refund' && e.category !== 'cleaning')
+        .reduce((s, e) => s + e.amount, 0);
       actualsByYear.set(yr, {
         // $0 bookings are cancellations; counting their nights would drag the
         // rate per night down, as it does everywhere else
         totalNights: yrBookings.filter(b => b.income > 0).reduce((s, b) => s + b.nights, 0),
         grossRevenue: gross,
         platformFees: svcFees + fastPayFees + taxRemitted,
-        operatingExpenses: manualExpenses + cleaningAuto + ownerTaxes,
+        operatingExpenses: manualExpenses + cleaning + ownerTaxes,
       });
     }
 
