@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doubleBookedNights, occupancyPct, occupiedNights, type StayNights } from '@/lib/occupancy';
+import { occupancyPct, occupiedNights, type StayNights } from '@/lib/occupancy';
 
 /**
  * The statement and the daily chart used to measure occupancy two different
@@ -75,18 +75,6 @@ describe('a month holding double bookings', () => {
   it('now agrees with the chart', () =>
     expect(occupancyPct(occupiedNights(books, '2026-11').size, 0, 30))
       .toBeCloseTo(chartOccupancy(books, '2026-11', 30), 6));
-
-  /**
-   * The cap used to hide this. A fully booked month and a month with a week of
-   * double bookings both read 100%, so the one worth investigating looked like
-   * the one worth celebrating.
-   */
-  it('records the duplication instead of absorbing it', () =>
-    expect([...doubleBookedNights(books, '2026-11')]).toEqual(['2026-11-12', '2026-11-13']));
-
-  it('reports a clean month as having none', () =>
-    expect(doubleBookedNights([stay('2026-11-06', 1), stay('2026-11-07', 1)], '2026-11').size)
-      .toBe(0));
 });
 
 describe('what the two measures are each still for', () => {

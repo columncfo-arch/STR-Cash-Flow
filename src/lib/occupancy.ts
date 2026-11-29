@@ -73,30 +73,3 @@ export function occupancyPct(
   if (daysInMonth <= 0) return 0;
   return Math.min(((occupied + leasedDays) / daysInMonth) * 100, 100);
 }
-
-/**
- * Nights of this month that more than one stay claims.
- *
- * One unit cannot sell a night twice, so any night in here is an error —
- * either a cancellation nothing removed, or two channels that sold the same
- * dates. Counted separately from occupancy because occupancy deliberately
- * ignores the duplication, and something has to not ignore it.
- */
-export function doubleBookedNights(
-  stays: readonly StayNights[], monthPrefix: string,
-): Set<string> {
-  const prefix = `${monthPrefix}-`;
-  const seen = new Set<string>();
-  const twice = new Set<string>();
-  for (const stay of stays) {
-    if (stay.income <= 0 || !stay.checkIn) continue;
-    const span = Math.max(1, stay.nights || 0);
-    for (let n = 0; n < span; n++) {
-      const night = addDays(stay.checkIn, n);
-      if (!night.startsWith(prefix)) continue;
-      if (seen.has(night)) twice.add(night);
-      seen.add(night);
-    }
-  }
-  return twice;
-}

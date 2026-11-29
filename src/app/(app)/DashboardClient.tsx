@@ -440,7 +440,6 @@ export default function DashboardClient() {
       stayNight: 0,
       stayNights: 0,
       guest: '',
-      clash: false,
       // Days still to come are greyed so an empty bar reads as "not yet"
       // rather than "earned nothing"
       isFuture: isLiveMonth && i + 1 > now.getDate(),
@@ -467,11 +466,6 @@ export default function DashboardClient() {
         // Slice the day out of YYYY-MM-DD rather than parsing — Date would shift it
         const day = days[Number(night.slice(8, 10)) - 1];
         if (!day) continue;
-        // A night already taken means two stays claim it, which one unit cannot
-        // do. Recorded rather than overwritten: whichever stay happened to be
-        // processed last would otherwise be the only one drawn, and the clash
-        // would vanish from the chart entirely.
-        if (day.occupied) day.clash = true;
         day.occupied = true;
         day.rate = nightlyRate;
         day.stayNight = n + 1;

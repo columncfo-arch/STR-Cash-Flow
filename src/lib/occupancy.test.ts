@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { doubleBookedNights, occupancyPct, occupiedNights, type StayNights } from '@/lib/occupancy';
+import { occupancyPct, occupiedNights, type StayNights } from '@/lib/occupancy';
 
 const stay = (checkIn: string, nights: number, income = 500): StayNights =>
   ({ checkIn, nights, income });
@@ -94,36 +94,4 @@ describe('how full the month reads', () => {
     expect(nights.size).toBe(8); // 3 + 2 + 3
     expect(occupancyPct(nights.size, 0, 30)).toBeCloseTo((8 / 30) * 100, 6);
   });
-});
-
-/**
- * One unit cannot sell a night twice, so these are always errors — a
- * cancellation nothing removed, or two channels that sold the same dates.
- * Occupancy deliberately ignores the duplication, so something has to not.
- */
-describe('nights sold twice', () => {
-  it('finds a night two stays both claim', () =>
-    expect([...doubleBookedNights([stay('2026-11-12', 3), stay('2026-11-13', 1)], '2026-11')])
-      .toEqual(['2026-11-13']));
-
-  it('finds every night of a longer collision', () =>
-    expect(doubleBookedNights([stay('2026-11-09', 4), stay('2026-11-10', 3)], '2026-11').size)
-      .toBe(3));
-
-  it('finds nothing in a cleanly turned-over month', () =>
-    expect(doubleBookedNights([stay('2026-11-06', 1), stay('2026-11-07', 1)], '2026-11').size)
-      .toBe(0));
-
-  it('finds nothing where stays merely sit near each other', () =>
-    expect(doubleBookedNights([stay('2026-11-06', 2), stay('2026-11-20', 2)], '2026-11').size)
-      .toBe(0));
-
-  it('ignores a cancelled row claiming the same nights', () =>
-    expect(doubleBookedNights([stay('2026-11-12', 3), stay('2026-11-12', 3, 0)], '2026-11').size)
-      .toBe(0));
-
-  it('counts a night claimed three times once', () =>
-    expect(doubleBookedNights(
-      [stay('2026-11-12', 1), stay('2026-11-12', 1), stay('2026-11-12', 1)], '2026-11',
-    ).size).toBe(1));
 });
