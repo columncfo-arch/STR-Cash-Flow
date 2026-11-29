@@ -9,6 +9,7 @@ import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
 import { addDays } from '@/lib/dateRange';
+import { projectMonthGross } from '@/lib/pickup';
 import {
   DayOccupancyChart, MonthProgressChart, DayDatum, ProgressPoint,
 } from '@/components/DayCharts';
@@ -518,6 +519,34 @@ export default function DashboardClient() {
   const atMargin = (margin: number | null) =>
     monthlyForecasts.map(v => (v == null || margin == null ? null : Math.round(v * margin)));
 
+  const atRate = (value: number, margin: number | null) =>
+    margin == null ? null : Math.round(value * margin);
+
+  /**
+   * Where each month still open is expected to finish, from what is sold.
+   *
+   * A plan is a guess made before the year began; a reservation is a guest who
+   * has paid. Once a month has bookings they are the better evidence, so this
+   * scales them up by the share of a month's revenue that history says is
+   * normally sold this far out. Null where history cannot support it — too few
+   * closed months, or a lead time at which so little is usually sold that the
+   * division would amplify noise — and the plan is used instead.
+   */
+  const monthPickup: (number | null)[] = (() => {
+    const out: (number | null)[] = Array(12).fill(null);
+    if (!statement) return out;
+    const paced = [...statement.months, ...(prevStatement?.months ?? [])]
+      .flatMap(m => m.bookings)
+      .map(b => ({ checkIn: b.checkIn, bookingDate: b.bookingDate, income: b.income }));
+    if (paced.length === 0) return out;
+    const asOf = todayStr;
+    for (let mi = currentMonthIdx; mi < 12; mi++) {
+      const month = `${year}-${String(mi + 1).padStart(2, '0')}`;
+      out[mi] = projectMonthGross(paced, month, asOf)?.projected ?? null;
+    }
+    return out;
+  })();
+
   /** Each layer's plan for every month of this year, Jan–Dec. */
   const monthlyPlans: Record<MetricKey, (number | null)[]> = {
     grossRevenue: monthlyForecasts,
@@ -538,7 +567,17 @@ export default function DashboardClient() {
    */
   const annualProjection = (key: MetricKey) => {
     if (!statement) return null;
-    const ahead = monthlyPlans[key].slice(currentMonthIdx);
+    const ahead = monthlyPlans[key].slice(currentMonthIdx).map((plan, i) => {
+      const projected = monthPickup[currentMonthIdx + i];
+      if (projected == null) return plan;
+      // Pickup measures gross, which is what bookings are. The other layers are
+      // that gross kept at the margins the property actually ran at, exactly as
+      // their plans are derived — so the four stay consistent with each other.
+      if (key === 'grossRevenue') return projected;
+      if (key === 'netRevenue') return atRate(projected, prevNetRevenueMargin);
+      if (key === 'operatingIncome') return atRate(projected, prevOperatingMargin);
+      return cmRatio == null ? plan : Math.round(projected * cmRatio - monthlyPITI);
+    });
     if (ahead.some(v => v == null)) return null;
     return statement.months.slice(0, currentMonthIdx).reduce((s, m) => s + m[key], 0)
       + ahead.reduce<number>((s, v) => s + (v ?? 0), 0);
