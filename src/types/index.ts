@@ -306,7 +306,19 @@ export interface MonthlyStatement extends PnLSummary {
   year: number;
   month: number;
   bookings: Booking[];
+  /** Nights sold by the stays that checked in this month, whenever those
+   *  nights fall. Pairs with this month's revenue, which is booked whole
+   *  against the check-in — so this, not `occupiedNights`, is what ADR divides
+   *  by. */
   totalNights: number;
+  /** Nights *of this month* someone slept in, counted once however many stays
+   *  claim them. A fact about the calendar rather than about revenue, and so
+   *  what occupancy is built from. */
+  occupiedNights: number;
+  /** Nights of this month claimed by more than one stay. Always an error on a
+   *  single unit: a cancellation nothing removed, or two channels that sold the
+   *  same dates. Occupancy ignores the duplication, so this records it. */
+  doubleBookedNights: number;
   /** Days of the month covered by a lease. Occupancy counts these alongside
    *  nights sold, so a leased unit reads near 100% and a turnover month reads
    *  the part of it that was covered. */
@@ -338,6 +350,9 @@ export interface AnnualStatement extends PnLSummary {
   year: number;
   months: MonthlyStatement[];
   totalNights: number;
+  occupiedNights: number;
+  /** Nights across the year claimed by more than one stay. */
+  doubleBookedNights: number;
   leasedDays: number;
   avgOccupancyRate: number;
   byPlatform: Record<Platform, { income: number; nights: number; bookings: number }>;

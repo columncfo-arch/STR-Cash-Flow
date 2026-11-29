@@ -3,6 +3,7 @@
 // Lifted out of the income-statement route so the portfolio view can build the
 // same statement for every unit without a second, drifting implementation.
 
+import { doubleBookedNights, occupancyPct, occupiedNights } from '@/lib/occupancy';
 import {
   loadBookings, loadExpenses, loadLeaseCharges, loadLeases, loadSettings, type Scope,
 } from '@/lib/storage';
@@ -14,7 +15,7 @@ import { leaseTotalsForMonth } from '@/lib/lease';
 import type { PitiSplit } from '@/lib/mortgage';
 import { occurrencesIn } from '@/lib/recurrence';
 import { splitPiti } from '@/lib/mortgage';
-import { getYear, getDaysInMonth } from 'date-fns';
+import { getDaysInMonth } from 'date-fns';
 
 const PLATFORMS: Platform[] = ['airbnb', 'booking', 'vrbo', 'direct', 'other'];
 const EXPENSE_CATS: ExpenseCategory[] = ['cleaning', 'electric', 'water', 'internet', 'yard_care', 'supplies', 'refund', 'maintenance', 'other'];
@@ -143,15 +144,28 @@ function buildMonthly(
   const { revenue: leaseRevenue, leasedDays } = leaseTotalsForMonth(leases, leaseCharges, prefix);
   const pnl = buildPnL(monthBookings, monthExpenses, monthlyPITI, 1, cleaningCostPerBooking, pitiSplit, leaseRevenue);
 
+  // Occupancy is a fact about the calendar, not about revenue, so it counts the
+  // nights OF THIS MONTH someone slept in -- not the nights of the stays that
+  // checked in during it. A stay running past the end of the month belongs to
+  // this month only up to the boundary, and a night two stays both claim is
+  // still one night. `totalNights` above keeps the other basis, since this
+  // month holds the whole of those stays' income and ADR has to divide by the
+  // nights that income was earned over.
+  //
+  // Counted from every booking rather than this month's, a stay that checked in
+  // last month still occupying the first nights of this one.
+  const occupied = occupiedNights(bookings, prefix);
+  const doubleBooked = doubleBookedNights(bookings, prefix);
+
   return {
     year,
     month,
     bookings: monthBookings,
     totalNights,
+    occupiedNights: occupied.size,
+    doubleBookedNights: doubleBooked.size,
     leasedDays,
-    // Nights sold plus days under lease. A leased unit reads near 100%, and a
-    // turnover month reads the part of it that was covered.
-    occupancyRate: Math.min(((totalNights + leasedDays) / daysInMonth) * 100, 100),
+    occupancyRate: occupancyPct(occupied.size, leasedDays, daysInMonth),
     byPlatform,
     ...pnl,
   };
@@ -184,6 +198,8 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
 
   const byPlatform = emptyPlatformBreakdown();
   let totalNights = 0;
+  let occupied = 0;
+  let doubleBooked = 0;
   let leasedDays = 0;
   // Summed from the months rather than recomputed, so the year can never
   // disagree with the twelve figures it is made of
@@ -191,6 +207,8 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
 
   for (const ms of months) {
     totalNights += ms.totalNights;
+    occupied += ms.occupiedNights;
+    doubleBooked += ms.doubleBookedNights;
     leasedDays += ms.leasedDays;
     leaseRevenue += ms.leaseRevenue;
     for (const p of PLATFORMS) {
@@ -211,12 +229,19 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
     year,
     months,
     totalNights,
+    occupiedNights: occupied,
+    doubleBookedNights: doubleBooked,
     leasedDays,
     avgOccupancyRate: months.slice(0, pitiMonths).reduce((s, m) => s + m.occupancyRate, 0) / pitiMonths,
     byPlatform,
     ...annualPnL,
   };
 
-  const years = [...new Set(allBookings.map(b => getYear(new Date(b.checkIn))))].sort();
+  // Sliced, not parsed: `new Date('2026-01-01')` is UTC midnight, which reads as
+  // the previous year anywhere west of it, filing a New Year check-in under the
+  // wrong year in the year picker.
+  const years = [...new Set(allBookings.map(b => Number(b.checkIn.slice(0, 4))))]
+    .filter(y => y > 0)
+    .sort();
   return { statement, years };
 }

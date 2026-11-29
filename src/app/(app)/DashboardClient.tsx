@@ -440,14 +440,21 @@ export default function DashboardClient() {
       stayNight: 0,
       stayNights: 0,
       guest: '',
+      clash: false,
       // Days still to come are greyed so an empty bar reads as "not yet"
       // rather than "earned nothing"
       isFuture: isLiveMonth && i + 1 > now.getDate(),
     }));
 
     // Every booking, not just this month's: a stay that checked in last month can
-    // still occupy the first nights of this one.
-    for (const b of statement?.months.flatMap(m => m.bookings) ?? []) {
+    // still occupy the first nights of this one. Last year's statement is in
+    // here too, because for January that previous month is December of the year
+    // before, and leaving it out drew the new year opening on an empty house.
+    const everyBooking = [
+      ...(statement?.months.flatMap(m => m.bookings) ?? []),
+      ...(prevStatement?.months.flatMap(m => m.bookings) ?? []),
+    ];
+    for (const b of everyBooking) {
       const nights = Math.max(1, b.nights || 0);
       const guest = b.guestName?.trim() || b.summary || '';
       // What the night sold for. The stay's gross spread evenly over its nights —
@@ -460,6 +467,11 @@ export default function DashboardClient() {
         // Slice the day out of YYYY-MM-DD rather than parsing — Date would shift it
         const day = days[Number(night.slice(8, 10)) - 1];
         if (!day) continue;
+        // A night already taken means two stays claim it, which one unit cannot
+        // do. Recorded rather than overwritten: whichever stay happened to be
+        // processed last would otherwise be the only one drawn, and the clash
+        // would vanish from the chart entirely.
+        if (day.occupied) day.clash = true;
         day.occupied = true;
         day.rate = nightlyRate;
         day.stayNight = n + 1;

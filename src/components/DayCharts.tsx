@@ -16,6 +16,10 @@ export type DayDatum = {
   stayNight: number;
   stayNights: number;
   guest: string;
+  /** Another stay already claimed this night. One unit cannot sell it twice, so
+   *  this is always an error — a cancellation nothing removed, or two channels
+   *  that sold the same dates. */
+  clash: boolean;
   isFuture: boolean;
 };
 
@@ -287,6 +291,11 @@ function NightTooltip({
         <p className="text-slate-500">{d.isFuture ? 'Open' : 'Not booked'}</p>
       )}
       {d.guest && <p className="text-xs text-slate-400 mt-1 truncate">{d.guest}</p>}
+      {d.clash && (
+        <p className="text-xs text-red-600 mt-1.5 leading-snug">
+          Two stays claim this night — only one is drawn.
+        </p>
+      )}
     </div>
   );
 }
