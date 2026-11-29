@@ -527,17 +527,20 @@ export default function DashboardClient() {
    *
    * A plan is a guess made before the year began; a reservation is a guest who
    * has paid. Once a month has bookings they are the better evidence, so this
-   * scales them up by the share of a month's revenue that history says is
-   * normally sold this far out. Null where history cannot support it — too few
-   * closed months, or a lead time at which so little is usually sold that the
-   * division would amplify noise — and the plan is used instead.
+   * takes what is sold and adds the nights still vacant, priced at the month's
+   * own rate and discounted by the share of a vacancy that history says fills
+   * from this far out. Null where it cannot be supported — a month with nothing
+   * sold has no rate to price the vacancy at, and too few closed months carry
+   * the booking dates needed to measure the fill — and the plan is used instead.
    */
   const monthPickup: (number | null)[] = (() => {
     const out: (number | null)[] = Array(12).fill(null);
     if (!statement) return out;
     const paced = [...statement.months, ...(prevStatement?.months ?? [])]
       .flatMap(m => m.bookings)
-      .map(b => ({ checkIn: b.checkIn, bookingDate: b.bookingDate, income: b.income }));
+      .map(b => ({
+        checkIn: b.checkIn, nights: b.nights, bookingDate: b.bookingDate, income: b.income,
+      }));
     if (paced.length === 0) return out;
     const asOf = todayStr;
     for (let mi = currentMonthIdx; mi < 12; mi++) {

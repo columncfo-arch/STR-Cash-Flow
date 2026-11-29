@@ -1,51 +1,51 @@
 // What a month still to come will finish at, judged from what is already sold.
 //
 // A plan is a guess made before the year started. A reservation is a guest who
-// has paid. Once bookings exist for a month, they are the better evidence — but
-// they are not the whole answer either, because more will arrive between now
-// and then. The gap between the two is pickup, and it is measurable: every
-// month that has already closed records how much of its final revenue was on
-// the books at any given distance from it.
+// has paid. Once bookings exist for a month they are the better evidence — but
+// not the whole of it, because more will arrive between now and then.
 //
-// So the projection asks one question of history — "at this same lead time,
-// what share of a month's final revenue did we usually have?" — and divides
-// what is on the books now by that share.
+// That remainder is built rather than scaled: a month has only so many nights,
+// and what is not sold yet is the only thing left to sell. So the estimate is
 //
-// Where history cannot answer, this returns null rather than a number. A month
-// six months out may have nothing booked and no comparable history, and
-// dividing a small figure by a small ratio turns noise into a confident
-// forecast. The caller falls back to the plan, which is what a plan is for.
+//     what is sold  +  nights still vacant × how many of those usually fill
+//                      × what this month's own bookings are going for
+//
+// Scaling revenue by a ratio instead would let a month project past the money
+// it could physically earn — thirty-one nights is thirty-one nights, however
+// the arithmetic lands. Taking the rate from the month's own bookings keeps a
+// December projection on December's prices rather than on the year's average.
 
-/** What this needs of a booking to place it in time twice over. */
-export interface PacedBooking {
-  /** `YYYY-MM-DD`: the night the stay begins, which decides its month. */
-  checkIn: string;
+import { occupiedNights, type StayNights } from '@/lib/occupancy';
+
+/** What this needs of a booking: when it stays, when it was made, what it earned. */
+export interface PacedBooking extends StayNights {
   /** `YYYY-MM-DD`: when the reservation was made. Without it a stay cannot
    *  contribute to the shape of history, only to today's total. */
   bookingDate?: string;
-  income: number;
 }
 
 export interface PickupEstimate {
   /** Where the month is expected to finish. */
   projected: number;
-  /** What is sold already. */
+  /** Revenue already sold. */
   onBooks: number;
-  /** Share of a month's final revenue usually sold by this lead time. */
-  ratio: number;
-  /** How many closed months that share was averaged over. */
+  /** Nights of the month already sold. */
+  bookedNights: number;
+  /** Nights of the month still to sell. */
+  vacantNights: number;
+  /** What this month's own bookings are going for, per night. */
+  adr: number;
+  /** Share of the still-vacant nights expected to fill, from history. */
+  fillRate: number;
+  /** The allowance itself: vacant × fillRate × adr. */
+  allowance: number;
+  /** How many closed months the fill rate was averaged over. */
   basis: number;
   /** Days from today to the first of the month; negative once it has begun. */
   daysOut: number;
 }
 
 export interface PickupOptions {
-  /**
-   * Refuse to project from a share below this. At a long lead time barely
-   * anything is sold, so the divisor is tiny and every dollar on the books
-   * scales into hundreds — a rounding error presented as a forecast.
-   */
-  minRatio?: number;
   /** Refuse to project from fewer closed months than this. */
   minBasis?: number;
   /** A closed month needs this much of its revenue carrying booking dates to
@@ -53,7 +53,7 @@ export interface PickupOptions {
   minDatedShare?: number;
 }
 
-const DEFAULTS: Required<PickupOptions> = { minRatio: 0.15, minBasis: 3, minDatedShare: 0.8 };
+const DEFAULTS: Required<PickupOptions> = { minBasis: 3, minDatedShare: 0.8 };
 
 /** Whole days from `from` to `to`, both `YYYY-MM-DD`. */
 export function daysBetween(from: string, to: string): number {
@@ -61,6 +61,12 @@ export function daysBetween(from: string, to: string): number {
   // timezone can round it to the wrong day.
   const ms = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
   return Math.round(ms / 86_400_000);
+}
+
+/** Nights in a `YYYY-MM`. */
+export function daysInMonth(month: string): number {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
 
 /** `YYYY-MM-DD` shifted by whole days, without going through local time. */
@@ -76,56 +82,49 @@ export function monthsPresent(bookings: readonly PacedBooking[]): string[] {
   return [...new Set(bookings.map(b => b.checkIn.slice(0, 7)).filter(m => m.length === 7))].sort();
 }
 
-/** What a month finished at, or stands at now. */
-export function finalFor(bookings: readonly PacedBooking[], month: string): number {
-  return bookings.filter(b => inMonth(b, month)).reduce((t, b) => t + b.income, 0);
+/** The stays of a month that had been made by `asOf`. */
+function soldBy(
+  bookings: readonly PacedBooking[], month: string, asOf: string,
+): PacedBooking[] {
+  return bookings.filter(b => inMonth(b, month) && b.bookingDate && b.bookingDate <= asOf);
 }
 
 /**
- * What was sold for `month` as at `asOf`.
+ * The share of a closed month's then-vacant nights that went on to fill.
  *
- * A stay with no booking date cannot be placed in time, so it counts only when
- * asked about the present — it is certainly on the books now, but there is no
- * saying whether it was six weeks ago.
+ * Measured in nights rather than money, because it is multiplied by a rate
+ * afterwards and counting it in revenue would apply that rate twice.
  */
-export function onBooksAt(
-  bookings: readonly PacedBooking[], month: string, asOf: string, today = asOf,
-): number {
-  return bookings
-    .filter(b => inMonth(b, month))
-    .filter(b => (b.bookingDate ? b.bookingDate <= asOf : asOf >= today))
-    .reduce((t, b) => t + b.income, 0);
-}
-
-/** The share of a closed month's revenue that was sold `daysOut` before it began. */
-function shareAt(
+function fillRateFor(
   bookings: readonly PacedBooking[], month: string, daysOut: number, minDatedShare: number,
 ): number | null {
-  const final = finalFor(bookings, month);
-  if (final <= 0) return null;
+  const all = bookings.filter(b => inMonth(b, month));
+  const finalRevenue = all.reduce((t, b) => t + b.income, 0);
+  if (finalRevenue <= 0) return null;
 
   // A month whose bookings mostly lack booking dates has no usable shape.
-  const dated = bookings
-    .filter(b => inMonth(b, month) && b.bookingDate)
-    .reduce((t, b) => t + b.income, 0);
-  if (dated / final < minDatedShare) return null;
+  const dated = all.filter(b => b.bookingDate).reduce((t, b) => t + b.income, 0);
+  if (dated / finalRevenue < minDatedShare) return null;
 
-  const asOf = shift(`${month}-01`, -daysOut);
-  const sold = bookings
-    .filter(b => inMonth(b, month) && b.bookingDate && b.bookingDate <= asOf)
-    .reduce((t, b) => t + b.income, 0);
-  return sold / final;
+  const nights = daysInMonth(month);
+  const soldThen = occupiedNights(soldBy(bookings, month, shift(`${month}-01`, -daysOut)), month).size;
+  const soldFinal = occupiedNights(all, month).size;
+
+  const vacantThen = nights - soldThen;
+  if (vacantThen <= 0) return null; // nothing was left to fill; it says nothing about pickup
+  return Math.min(Math.max((soldFinal - soldThen) / vacantThen, 0), 1);
 }
 
 /**
  * Where a month still open is expected to finish.
  *
- * Null when history cannot support an answer — too few closed months to compare
- * against, or a lead time at which so little is normally sold that the division
- * would amplify noise rather than measure anything.
+ * Null when the month has nothing sold yet — the rate has to come from its own
+ * bookings and there are none — or when too few closed months carry the booking
+ * dates needed to say how much of a vacancy usually fills. The caller falls
+ * back to the plan, which is what a plan is for.
  *
- * Never projects below what is already sold: bookings can be cancelled, but a
- * forecast that quietly assumes they will be is not a forecast of this month.
+ * Never projects below what is already sold: cancellations happen, but a
+ * forecast that assumes them is not a forecast of this month.
  */
 export function projectMonthGross(
   bookings: readonly PacedBooking[],
@@ -133,26 +132,39 @@ export function projectMonthGross(
   asOf: string,
   options: PickupOptions = {},
 ): PickupEstimate | null {
-  const { minRatio, minBasis, minDatedShare } = { ...DEFAULTS, ...options };
+  const { minBasis, minDatedShare } = { ...DEFAULTS, ...options };
   const daysOut = daysBetween(asOf, `${month}-01`);
-  const onBooks = finalFor(bookings, month);
 
-  // Only months that have finished can say how a month fills, and a month is
-  // only comparable from before the one being projected.
-  const references = monthsPresent(bookings)
+  const mine = bookings.filter(b => inMonth(b, month));
+  const onBooks = mine.reduce((t, b) => t + b.income, 0);
+  const bookedNights = occupiedNights(mine, month).size;
+
+  // The rate is this month's own, so without a booking to read it from there is
+  // nothing to price the vacancy at.
+  if (bookedNights <= 0 || onBooks <= 0) return null;
+  const adr = onBooks / bookedNights;
+  const vacantNights = Math.max(daysInMonth(month) - bookedNights, 0);
+
+  // Only months that have finished can say how a vacancy fills, and only ones
+  // before the month being projected.
+  const rates = monthsPresent(bookings)
     .filter(m => m < asOf.slice(0, 7) && m < month)
-    .map(m => shareAt(bookings, m, daysOut, minDatedShare))
+    .map(m => fillRateFor(bookings, m, daysOut, minDatedShare))
     .filter((r): r is number => r != null);
 
-  if (references.length < minBasis) return null;
-  const ratio = references.reduce((t, r) => t + r, 0) / references.length;
-  if (ratio < minRatio) return null;
+  if (rates.length < minBasis) return null;
+  const fillRate = rates.reduce((t, r) => t + r, 0) / rates.length;
 
+  const allowance = vacantNights * fillRate * adr;
   return {
-    projected: Math.max(onBooks / ratio, onBooks),
+    projected: onBooks + allowance,
     onBooks,
-    ratio,
-    basis: references.length,
+    bookedNights,
+    vacantNights,
+    adr,
+    fillRate,
+    allowance,
+    basis: rates.length,
     daysOut,
   };
 }
