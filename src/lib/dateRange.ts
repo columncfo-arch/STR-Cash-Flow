@@ -29,7 +29,7 @@ export interface DateRange {
 }
 
 export const RANGE_PRESETS: { id: Exclude<RangePreset, 'custom'>; label: string }[] = [
-  { id: 'month', label: 'This Month' },
+  { id: 'month', label: 'Month' },
   { id: 'ytd', label: 'YTD' },
   { id: 'last12', label: 'Last 12 Months' },
   { id: 'all', label: 'All' },
@@ -77,3 +77,42 @@ export function recurrenceOverlapsRange(
   if (range.from && end && end < range.from) return false;
   return true;
 }
+
+// ─── Stepping through months ─────────────────────────────────────────────────
+//
+// The month presets only ever meant *this* month, so reading last month meant
+// typing two dates. These turn a month into a range and back, so a pair of
+// arrows can walk it.
+
+/** The `YYYY-MM` a single-month range covers, or '' if it spans something else. */
+export function monthOf(range: DateRange): string {
+  if (!range.from || !range.to) return '';
+  if (range.from.slice(0, 7) !== range.to.slice(0, 7)) return '';
+  const [y, m] = range.from.split('-').map(Number);
+  const first = isoDate(new Date(y, m - 1, 1));
+  const last = isoDate(new Date(y, m, 0));
+  return range.from === first && range.to === last ? range.from.slice(0, 7) : '';
+}
+
+/** A whole `YYYY-MM` as a range, first day to last. */
+export function monthRange(month: string): DateRange {
+  const [y, m] = month.split('-').map(Number);
+  return { from: isoDate(new Date(y, m - 1, 1)), to: isoDate(new Date(y, m, 0)) };
+}
+
+/** A `YYYY-MM` shifted by whole months, rolling over the year end. */
+export function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split('-').map(Number);
+  const d = new Date(y, m - 1 + delta, 1);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+}
+
+/** `2026-11` → `November 2026`. */
+export function monthLabel(month: string): string {
+  const [y, m] = month.split('-').map(Number);
+  return `${['January', 'February', 'March', 'April', 'May', 'June', 'July',
+    'August', 'September', 'October', 'November', 'December'][m - 1]} ${y}`;
+}
+
+/** The `YYYY-MM` containing today. */
+export const thisMonth = (now = new Date()) => `${now.getFullYear()}-${pad(now.getMonth() + 1)}`;

@@ -3,7 +3,8 @@ import { useEffect, useState } from 'react';
 import { Expense, ExpenseCategory, EXPENSE_CATEGORIES, RecurrenceFrequency, Settings } from '@/types';
 import { format } from 'date-fns';
 import { Plus, Pencil, Trash2, Check, X, TrendingUp, TrendingDown, Minus } from 'lucide-react';
-import { RANGE_PRESETS, presetRange, type RangePreset } from '@/lib/dateRange';
+import MonthStepper from '@/components/MonthStepper';
+import { RANGE_PRESETS, presetRange, type RangePreset, monthOf, monthRange } from '@/lib/dateRange';
 import {
   RECURRENCE_FREQUENCIES, DEFAULT_FREQUENCY, frequencyLabel, occursInMonth, occursInRange,
 } from '@/lib/recurrence';
@@ -297,6 +298,14 @@ export default function ExpensesPage() {
   function applyPreset(id: Exclude<RangePreset, 'custom'>) {
     setPreset(id);
     setRange(presetRange(id));
+  }
+
+  /** Which month the window sits in, once it is a single whole month. */
+  const shownMonth = monthOf(range);
+
+  function stepMonth(month: string) {
+    setPreset('month');
+    setRange(monthRange(month));
   }
 
   function setBound(key: 'from' | 'to', value: string) {
@@ -612,6 +621,11 @@ export default function ExpensesPage() {
               {p.label}
             </button>
           ))}
+          {shownMonth && (
+            <div className="ml-1 pl-2 border-l border-slate-200">
+              <MonthStepper value={shownMonth} onChange={stepMonth} />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 lg:ml-auto">

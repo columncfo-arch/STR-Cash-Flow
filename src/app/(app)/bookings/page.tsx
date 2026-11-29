@@ -4,7 +4,8 @@ import { Booking, Platform, Settings } from '@/types';
 import PlatformBadge from '@/components/PlatformBadge';
 import { format } from 'date-fns';
 import { Pencil, Plus, X, Check, AlertTriangle, Download, Trash2 } from 'lucide-react';
-import { RANGE_PRESETS, presetRange, inRange, type RangePreset } from '@/lib/dateRange';
+import MonthStepper from '@/components/MonthStepper';
+import { RANGE_PRESETS, presetRange, inRange, type RangePreset, monthOf, monthRange } from '@/lib/dateRange';
 import { classifyClashes } from '@/lib/overlap';
 import { backupFilename, bookingsToCsv } from '@/lib/bookingCsv';
 
@@ -115,6 +116,14 @@ export default function BookingsPage() {
   function applyPreset(id: Exclude<RangePreset, 'custom'>) {
     setPreset(id);
     setRange(presetRange(id));
+  }
+
+  /** Which month the window sits in, once it is a single whole month. */
+  const shownMonth = monthOf(range);
+
+  function stepMonth(month: string) {
+    setPreset('month');
+    setRange(monthRange(month));
   }
 
   function setBound(key: 'from' | 'to', value: string) {
@@ -389,6 +398,11 @@ export default function BookingsPage() {
               {p.label}
             </button>
           ))}
+          {shownMonth && (
+            <div className="ml-1 pl-2 border-l border-slate-200">
+              <MonthStepper value={shownMonth} onChange={stepMonth} />
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 lg:ml-auto">

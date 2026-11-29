@@ -9,6 +9,7 @@ import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
 import { addDays } from '@/lib/dateRange';
+import MonthStepper from '@/components/MonthStepper';
 import { projectMonthGross } from '@/lib/pickup';
 import {
   DayOccupancyChart, MonthProgressChart, DayDatum, ProgressPoint,
@@ -268,6 +269,16 @@ export default function DashboardClient() {
   const now = new Date();
   const year = now.getFullYear();
   const currentMonthIdx = now.getMonth();
+  /**
+   * The month on screen, which is not always the month it is.
+   *
+   * `currentMonthIdx` stays what it has always been — today — because the
+   * pacing machinery is built on it: which months have closed, how much of the
+   * current one has elapsed, where actuals stop and forecast begins. Only the
+   * window being displayed moves, so stepping back to October reports October
+   * while still knowing October is closed and November is not.
+   */
+  const [viewMonthIdx, setViewMonthIdx] = useState(now.getMonth());
 
   useEffect(() => {
     fetch('/api/income-statement?year=' + year)
@@ -429,9 +440,9 @@ export default function DashboardClient() {
   // (see DayBar) over a shaded "booked" band.
   const dailyChartData: DayDatum[] = (() => {
     if (period !== 'month') return [];
-    const daysInMonth = new Date(year, currentMonthIdx + 1, 0).getDate();
-    const monthPrefix = `${year}-${String(currentMonthIdx + 1).padStart(2, '0')}-`;
-    const isLiveMonth = now.getFullYear() === year && now.getMonth() === currentMonthIdx;
+    const daysInMonth = new Date(year, viewMonthIdx + 1, 0).getDate();
+    const monthPrefix = `${year}-${String(viewMonthIdx + 1).padStart(2, '0')}-`;
+    const isLiveMonth = now.getFullYear() === year && now.getMonth() === viewMonthIdx;
 
     const days: DayDatum[] = Array.from({ length: daysInMonth }, (_, i) => ({
       day: String(i + 1),
@@ -593,7 +604,7 @@ export default function DashboardClient() {
   // page reports the same span. Months, not days: targets and actuals are
   // monthly, so a day picker would imply precision the data does not have.
   const periodMonths: { year: number; mi: number }[] = (() => {
-    if (period === 'month') return [{ year, mi: currentMonthIdx }];
+    if (period === 'month') return [{ year, mi: viewMonthIdx }];
     if (period === 'ytd') return Array.from({ length: currentMonthIdx + 1 }, (_, i) => ({ year, mi: i }));
     if (!customFrom || !customTo || customFrom > customTo) return [];
     const out: { year: number; mi: number }[] = [];
@@ -609,7 +620,7 @@ export default function DashboardClient() {
   const monthsOfYear = (y: number) => (y === year ? statement?.months : prevStatement?.months);
   const monthStmt = ({ year: y, mi }: { year: number; mi: number }) => monthsOfYear(y)?.[mi];
 
-  const periodLabel = period === 'month' ? MONTHS_LONG[currentMonthIdx]
+  const periodLabel = period === 'month' ? MONTHS_LONG[viewMonthIdx]
     : period === 'ytd' ? `${year} to date`
     : customFrom && customTo ? `${customFrom} to ${customTo}` : 'custom range';
 
@@ -739,7 +750,7 @@ export default function DashboardClient() {
    */
   const cumulativeData: ProgressPoint[] = (() => {
     if (period !== 'month') return [];
-    const m = statement?.months[currentMonthIdx];
+    const m = statement?.months[viewMonthIdx];
     if (!m) return [];
     const committed =
       metric === 'grossRevenue' ? 0
@@ -773,7 +784,7 @@ export default function DashboardClient() {
    * opens at, shaded on the chart so the climb out of it is visible.
    */
   const monthCommitted = (() => {
-    const m = statement?.months[currentMonthIdx];
+    const m = statement?.months[viewMonthIdx];
     if (!m || period !== 'month') return 0;
     return DEDUCTIONS
       .filter(d => !d.dated && deductedFrom(d.from, metric))
@@ -926,7 +937,7 @@ export default function DashboardClient() {
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-6">
           <div className="flex flex-wrap items-center gap-1.5">
             {([
-              ['month', 'This Month'],
+              ['month', 'Month'],
               ['ytd', 'YTD'],
               ['custom', 'Custom'],
             ] as const).map(([id, label]) => (
@@ -943,6 +954,18 @@ export default function DashboardClient() {
               </button>
             ))}
           </div>
+          {period === 'month' && (
+            <div className="sm:ml-auto">
+              <MonthStepper
+                value={`${year}-${String(viewMonthIdx + 1).padStart(2, '0')}`}
+                onChange={m => setViewMonthIdx(Number(m.slice(5, 7)) - 1)}
+                min={`${year}-01`}
+                // Forward past today is allowed here, unlike the list pages:
+                // a month ahead holds confirmed bookings worth looking at.
+                max={`${year}-12`}
+              />
+            </div>
+          )}
           {period === 'custom' && (
             <div className="flex items-center gap-2 sm:ml-auto">
               <input
@@ -1131,7 +1154,7 @@ export default function DashboardClient() {
             <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5" style={{ color: selectedMetric.color }} />
               {period === 'month'
-                ? `${selectedMetric.label} through ${MONTHS_LONG[currentMonthIdx]}`
+                ? `${selectedMetric.label} through ${MONTHS_LONG[viewMonthIdx]}`
                 : `${selectedMetric.label} over or under plan by month`}
               <InfoTip label="How to read this chart">
                 {selectedMetric.tip}{' '}
@@ -1159,7 +1182,7 @@ export default function DashboardClient() {
           ) : period === 'month' ? (
             <MonthProgressChart
               points={cumulativeData}
-              monthLabel={MONTHS_LONG[currentMonthIdx]}
+              monthLabel={MONTHS_LONG[viewMonthIdx]}
               fmt={fmt}
               target={periodTotals[metric].plan !== 0 ? periodTotals[metric].plan : null}
               color={selectedMetric.color}
@@ -1398,7 +1421,7 @@ export default function DashboardClient() {
           <div className="flex items-center justify-between mb-1">
             <p className="text-xs font-medium text-slate-500 mb-3 flex items-center gap-1.5">
               {period === 'month'
-                ? `${MONTHS_LONG[currentMonthIdx]} night by night`
+                ? `${MONTHS_LONG[viewMonthIdx]} night by night`
                 : 'Rate and occupancy by month'}
               <InfoTip label="How to read this chart">
                 {period === 'month'
@@ -1415,7 +1438,7 @@ export default function DashboardClient() {
           {period === 'month' ? (
           <DayOccupancyChart
             data={dailyChartData}
-            monthLabel={MONTHS_LONG[currentMonthIdx]}
+            monthLabel={MONTHS_LONG[viewMonthIdx]}
             fmt={fmt}
             adrTarget={displayAdrTarget}
           />
