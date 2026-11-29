@@ -1,4 +1,5 @@
 'use client';
+import MonthStepper from '@/components/MonthStepper';
 import { useEffect, useState } from 'react';
 import { AnnualStatement, MonthlyStatement, Platform, PnLSummary, Settings } from '@/types';
 import { getMonth, getYear } from 'date-fns';
@@ -403,13 +404,21 @@ export default function IncomeStatementPage() {
 
         {mode === 'month' && (
           <div className="flex items-center gap-2">
-            <select
-              value={selectedMonth}
-              onChange={e => setSelectedMonth(parseInt(e.target.value))}
-              className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white"
-            >
-              {MONTHS_LONG.map((name, i) => <option key={i} value={i + 1}>{name}</option>)}
-            </select>
+            {/* The stepper carries the year with it, so walking back from
+                January lands on the previous December and the select below
+                follows. The select stays for jumps a stepper would make
+                twelve clicks. */}
+            <div className="border border-slate-200 rounded-lg px-1.5 py-1 bg-white">
+              <MonthStepper
+                value={`${selectedYear}-${String(selectedMonth).padStart(2, '0')}`}
+                onChange={m => {
+                  setSelectedYear(Number(m.slice(0, 4)));
+                  setSelectedMonth(Number(m.slice(5, 7)));
+                }}
+                min={`${Math.min(...yearOptions)}-01`}
+                max={`${Math.max(...yearOptions)}-12`}
+              />
+            </div>
             <select
               value={selectedYear}
               onChange={e => setSelectedYear(parseInt(e.target.value))}
