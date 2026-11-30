@@ -10,7 +10,6 @@ import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
 import { addDays } from '@/lib/dateRange';
 import MonthStepper from '@/components/MonthStepper';
-import { projectMonthGross } from '@/lib/pickup';
 import {
   DayOccupancyChart, MonthProgressChart, DayDatum, ProgressPoint,
 } from '@/components/DayCharts';
@@ -534,37 +533,6 @@ export default function DashboardClient() {
   const atMargin = (margin: number | null) =>
     monthlyForecasts.map(v => (v == null || margin == null ? null : Math.round(v * margin)));
 
-  const atRate = (value: number, margin: number | null) =>
-    margin == null ? null : Math.round(value * margin);
-
-  /**
-   * Where each month still open is expected to finish, from what is sold.
-   *
-   * A plan is a guess made before the year began; a reservation is a guest who
-   * has paid. Once a month has bookings they are the better evidence, so this
-   * takes what is sold and adds the nights still vacant, priced at the month's
-   * own rate and discounted by the share of a vacancy that history says fills
-   * from this far out. Null where it cannot be supported — a month with nothing
-   * sold has no rate to price the vacancy at, and too few closed months carry
-   * the booking dates needed to measure the fill — and the plan is used instead.
-   */
-  const monthPickup: (number | null)[] = (() => {
-    const out: (number | null)[] = Array(12).fill(null);
-    if (!statement) return out;
-    const paced = [...statement.months, ...(prevStatement?.months ?? [])]
-      .flatMap(m => m.bookings)
-      .map(b => ({
-        checkIn: b.checkIn, nights: b.nights, bookingDate: b.bookingDate, income: b.income,
-      }));
-    if (paced.length === 0) return out;
-    const asOf = todayStr;
-    for (let mi = currentMonthIdx; mi < 12; mi++) {
-      const month = `${year}-${String(mi + 1).padStart(2, '0')}`;
-      out[mi] = projectMonthGross(paced, month, asOf)?.projected ?? null;
-    }
-    return out;
-  })();
-
   /** Each layer's plan for every month of this year, Jan–Dec. */
   const monthlyPlans: Record<MetricKey, (number | null)[]> = {
     grossRevenue: monthlyForecasts,
@@ -572,44 +540,6 @@ export default function DashboardClient() {
     operatingIncome: atMargin(prevOperatingMargin),
     netIncome: monthlyNetForecasts,
   };
-
-  /**
-   * Where the year lands for a layer: the months that have closed as they
-   * actually came out, plus an estimate of every month still to come.
-   *
-   * The month in progress counts as one still to come. All of its costs have
-   * landed while only part of its revenue has, so its actual is not yet a figure
-   * to build a year on — which also makes closed + remaining reconcile exactly
-   * to the projection.
-   *
-   * Whatever that estimate is, it is floored at what the month has already
-   * taken. Where pickup cannot produce a figure the fallback is the plan, and a
-   * property running ahead of plan has months holding more than their plans
-   * allowed for — so the year would be projected at less than the money already
-   * in the books, which is not a forecast of anything.
-   */
-  const annualProjection = (key: MetricKey) => {
-    if (!statement) return null;
-    const ahead = monthlyPlans[key].slice(currentMonthIdx).map((plan, i) => {
-      const mi = currentMonthIdx + i;
-      const booked = statement.months[mi]?.[key] ?? 0;
-      const floored = (v: number | null) => (v == null ? null : Math.max(v, booked));
-      const projected = monthPickup[mi];
-      if (projected == null) return floored(plan);
-      // Pickup measures gross, which is what bookings are. The other layers are
-      // that gross kept at the margins the property actually ran at, exactly as
-      // their plans are derived — so the four stay consistent with each other.
-      if (key === 'grossRevenue') return floored(projected);
-      if (key === 'netRevenue') return floored(atRate(projected, prevNetRevenueMargin));
-      if (key === 'operatingIncome') return floored(atRate(projected, prevOperatingMargin));
-      return floored(cmRatio == null ? plan : Math.round(projected * cmRatio - monthlyPITI));
-    });
-    if (ahead.some(v => v == null)) return null;
-    return statement.months.slice(0, currentMonthIdx).reduce((s, m) => s + m[key], 0)
-      + ahead.reduce<number>((s, v) => s + (v ?? 0), 0);
-  };
-
-
 
   // ── Selected period ────────────────────────────────────────────────────────
   // One window drives the revenue, net income and occupancy tiles, so the whole
@@ -688,7 +618,6 @@ export default function DashboardClient() {
 
   // A period that has not finished is the only one where pace differs from the
   // final result; once it closes, pace is the result.
-  const periodStillRunning = periodMonths.some(m => m.year > year || (m.year === year && m.mi >= currentMonthIdx));
 
   const selectedMetric = METRICS.find(mt => mt.key === metric) ?? METRICS[0];
 
@@ -722,19 +651,6 @@ export default function DashboardClient() {
     if (plan === 0 || elapsedPct < PACE_MIN_ELAPSED_PCT) return null;
     return { plan, actual, pct: ((actual - plan) / Math.abs(plan)) * 100 };
   };
-
-  const metricPace = fairPace(metric);
-  const pace = paceStatus(metricPace?.pct ?? null);
-  const paceCaption = metricPace == null
-    ? periodTotals[metric].plan === 0
-      ? 'no plan for this period'
-      : selectedMetric.prorates
-        ? `too early in ${periodLabel} to call`
-        : `${periodLabel} is still open`
-    : periodStillRunning
-      ? `${Math.round((metricPace.actual / Math.abs(metricPace.plan)) * 100)}% of plan to date`
-      : `${periodLabel} closed`;
-  const metricProjection = annualProjection(metric);
 
   // Occupancy is a rate: average across the window rather than a sum.
   const periodNights = periodMonths.reduce((s, m) => s + (monthStmt(m)?.totalNights ?? 0), 0);
@@ -1195,13 +1111,6 @@ export default function DashboardClient() {
                     : 'Each bar is how far a month landed above or below its plan. The month in progress has no bar — its costs land before its revenue does. The faint line is the level itself. Click a month to drill into its P&L.'}
               </InfoTip>
             </p>
-            <div className="text-right shrink-0">
-              <p className={`text-xs font-semibold ${pace.color}`}>{pace.label}</p>
-              <p className="text-[10px] text-slate-400">{paceCaption}</p>
-              {metricProjection != null && (
-                <p className="text-[10px] text-slate-400">{fmt(metricProjection)} projected for {year}</p>
-              )}
-            </div>
           </div>
           {!hasData ? (
             <div className="h-[300px] flex items-center justify-center text-slate-400 text-sm">
