@@ -973,19 +973,19 @@ export default function DashboardClient() {
                 {label}
               </button>
             ))}
+            {period === 'month' && (
+              <div className="ml-1 pl-2 border-l border-slate-200">
+                <MonthStepper
+                  value={`${year}-${String(viewMonthIdx + 1).padStart(2, '0')}`}
+                  onChange={m => setViewMonthIdx(Number(m.slice(5, 7)) - 1)}
+                  min={`${year}-01`}
+                  // Forward past today is allowed here, unlike the list pages:
+                  // a month ahead holds confirmed bookings worth looking at.
+                  max={`${year}-12`}
+                />
+              </div>
+            )}
           </div>
-          {period === 'month' && (
-            <div className="sm:ml-auto">
-              <MonthStepper
-                value={`${year}-${String(viewMonthIdx + 1).padStart(2, '0')}`}
-                onChange={m => setViewMonthIdx(Number(m.slice(5, 7)) - 1)}
-                min={`${year}-01`}
-                // Forward past today is allowed here, unlike the list pages:
-                // a month ahead holds confirmed bookings worth looking at.
-                max={`${year}-12`}
-              />
-            </div>
-          )}
           {period === 'custom' && (
             <div className="flex items-center gap-2 sm:ml-auto">
               <input
