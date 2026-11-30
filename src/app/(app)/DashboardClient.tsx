@@ -248,7 +248,11 @@ export default function DashboardClient() {
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null); // 0-indexed
   // Which span the revenue tile reports on. Months, not days — targets are
   // distributed monthly.
-  const [period, setPeriod] = useState<'month' | 'ytd' | 'custom'>('month');
+  // Trailing twelve months by default: a single month is too short to read a
+  // trend from and a year to date keeps resetting every January, shrinking to
+  // one month just as the comparison gets interesting. Twelve whole months
+  // ending with this one is the same width all year round.
+  const [period, setPeriod] = useState<'month' | 'ttm' | 'ytd' | 'custom'>('ttm');
   // Which layer of the money the chart reports. The tiles above it are the filter.
   const [metric, setMetric] = useState<MetricKey>('grossRevenue');
   const [customFrom, setCustomFrom] = useState('');
@@ -606,6 +610,16 @@ export default function DashboardClient() {
   const periodMonths: { year: number; mi: number }[] = (() => {
     if (period === 'month') return [{ year, mi: viewMonthIdx }];
     if (period === 'ytd') return Array.from({ length: currentMonthIdx + 1 }, (_, i) => ({ year, mi: i }));
+    // Twelve whole months ending with the one in progress, so it reaches back
+    // into last year for all but December.
+    if (period === 'ttm') {
+      return Array.from({ length: 12 }, (_, i) => {
+        const offset = currentMonthIdx - 11 + i;
+        return offset < 0
+          ? { year: year - 1, mi: offset + 12 }
+          : { year, mi: offset };
+      });
+    }
     if (!customFrom || !customTo || customFrom > customTo) return [];
     const out: { year: number; mi: number }[] = [];
     for (const y of [year - 1, year]) {
@@ -620,7 +634,12 @@ export default function DashboardClient() {
   const monthsOfYear = (y: number) => (y === year ? statement?.months : prevStatement?.months);
   const monthStmt = ({ year: y, mi }: { year: number; mi: number }) => monthsOfYear(y)?.[mi];
 
+  const ttmFirst = periodMonths[0];
   const periodLabel = period === 'month' ? MONTHS_LONG[viewMonthIdx]
+    : period === 'ttm'
+      ? ttmFirst
+        ? `${MONTHS[ttmFirst.mi]} ${ttmFirst.year} – ${MONTHS[currentMonthIdx]} ${year}`
+        : 'trailing 12 months'
     : period === 'ytd' ? `${year} to date`
     : customFrom && customTo ? `${customFrom} to ${customTo}` : 'custom range';
 
@@ -938,6 +957,7 @@ export default function DashboardClient() {
           <div className="flex flex-wrap items-center gap-1.5">
             {([
               ['month', 'Month'],
+              ['ttm', '12 Months'],
               ['ytd', 'YTD'],
               ['custom', 'Custom'],
             ] as const).map(([id, label]) => (
