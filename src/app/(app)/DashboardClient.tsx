@@ -638,13 +638,31 @@ export default function DashboardClient() {
    * would read as a loss every time, which is the one thing a tile must not do.
    * The day-by-day chart is what reports the month in progress for those.
    */
+  /**
+   * A revenue layer for the month in progress, counting only stays that have
+   * arrived — the same reading the month-by-month chart draws.
+   */
+  const curToDate = (key: MetricKey) => curActualBookings.reduce((s, b) => s + (key === 'grossRevenue'
+    ? b.income
+    : b.income - (b.platformFee ?? 0) - (b.fastPayFee ?? 0)
+      - (b.taxRemitted ?? 0) - (b.taxWithheld ?? 0)), 0);
+
   const fairPace = (key: MetricKey) => {
     const prorates = METRICS.find(mt => mt.key === key)?.prorates ?? false;
     const plan = prorates
       ? planToDate(key)
       : closedMonths.reduce((s, m) => s + monthPlan(key, m), 0);
+    // Built month for month the way the plan above is, so the two sides cover
+    // the same ground. Taking the window's whole actual instead put revenue
+    // from months the plan deliberately counts as nothing into the numerator:
+    // a window running to December read as ahead of a plan that stopped at
+    // today, however the year was really going.
     const actual = prorates
-      ? periodTotals[key].actual
+      ? periodMonths.reduce((s, m) => {
+        if (m.year < year || m.mi < currentMonthIdx) return s + (monthStmt(m)?.[key] ?? 0);
+        if (m.year === year && m.mi === currentMonthIdx) return s + curToDate(key);
+        return s;
+      }, 0)
       : closedMonths.reduce((s, m) => s + (monthStmt(m)?.[key] ?? 0), 0);
     const wholePlan = periodTotals[key].plan;
     const elapsedPct = wholePlan !== 0 ? Math.min(100, (plan / wholePlan) * 100) : 0;
@@ -1097,9 +1115,7 @@ export default function DashboardClient() {
           <div className="flex items-start justify-between gap-3 mb-4">
             <p className="text-xs font-medium text-slate-500 flex items-center gap-1.5">
               <TrendingUp className="w-3.5 h-3.5" style={{ color: selectedMetric.color }} />
-              {period === 'month'
-                ? `${selectedMetric.label} through ${MONTHS_LONG[viewMonthIdx]}`
-                : `${selectedMetric.label} over or under plan by month`}
+              {selectedMetric.label}
               <InfoTip label="How to read this chart">
                 {selectedMetric.tip}{' '}
                 {period === 'month'
@@ -1357,9 +1373,7 @@ export default function DashboardClient() {
         <div className="px-5 py-4">
           <div className="flex items-center justify-between mb-1">
             <p className="text-xs font-medium text-slate-500 mb-3 flex items-center gap-1.5">
-              {period === 'month'
-                ? `${MONTHS_LONG[viewMonthIdx]} night by night`
-                : 'Rate and occupancy by month'}
+              Occupancy
               <InfoTip label="How to read this chart">
                 {period === 'month'
                   ? `Which nights sold and what they sold for; gaps are open nights.${displayAdrTarget != null ? ` The dashed line is the ${fmt(displayAdrTarget)} target rate.` : ''}`
