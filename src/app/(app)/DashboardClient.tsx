@@ -574,27 +574,35 @@ export default function DashboardClient() {
   };
 
   /**
-   * Where the year lands for a layer if the rest of it goes to plan: the months
-   * that have closed as they actually came out, plus the plan for every month
-   * still to come.
+   * Where the year lands for a layer: the months that have closed as they
+   * actually came out, plus an estimate of every month still to come.
    *
    * The month in progress counts as one still to come. All of its costs have
    * landed while only part of its revenue has, so its actual is not yet a figure
    * to build a year on — which also makes closed + remaining reconcile exactly
    * to the projection.
+   *
+   * Whatever that estimate is, it is floored at what the month has already
+   * taken. Where pickup cannot produce a figure the fallback is the plan, and a
+   * property running ahead of plan has months holding more than their plans
+   * allowed for — so the year would be projected at less than the money already
+   * in the books, which is not a forecast of anything.
    */
   const annualProjection = (key: MetricKey) => {
     if (!statement) return null;
     const ahead = monthlyPlans[key].slice(currentMonthIdx).map((plan, i) => {
-      const projected = monthPickup[currentMonthIdx + i];
-      if (projected == null) return plan;
+      const mi = currentMonthIdx + i;
+      const booked = statement.months[mi]?.[key] ?? 0;
+      const floored = (v: number | null) => (v == null ? null : Math.max(v, booked));
+      const projected = monthPickup[mi];
+      if (projected == null) return floored(plan);
       // Pickup measures gross, which is what bookings are. The other layers are
       // that gross kept at the margins the property actually ran at, exactly as
       // their plans are derived — so the four stay consistent with each other.
-      if (key === 'grossRevenue') return projected;
-      if (key === 'netRevenue') return atRate(projected, prevNetRevenueMargin);
-      if (key === 'operatingIncome') return atRate(projected, prevOperatingMargin);
-      return cmRatio == null ? plan : Math.round(projected * cmRatio - monthlyPITI);
+      if (key === 'grossRevenue') return floored(projected);
+      if (key === 'netRevenue') return floored(atRate(projected, prevNetRevenueMargin));
+      if (key === 'operatingIncome') return floored(atRate(projected, prevOperatingMargin));
+      return floored(cmRatio == null ? plan : Math.round(projected * cmRatio - monthlyPITI));
     });
     if (ahead.some(v => v == null)) return null;
     return statement.months.slice(0, currentMonthIdx).reduce((s, m) => s + m[key], 0)
