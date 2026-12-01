@@ -1047,8 +1047,8 @@ export default function DashboardClient() {
             <p className="text-sm text-slate-400">Pick a start and end month.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 lg:grid-cols-4">
-            {METRICS.map((mt, i) => {
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-5 py-4">
+            {METRICS.map(mt => {
               const { actual, plan } = periodTotals[mt.key];
               const hasPlan = plan !== 0;
               // The verdict is read against where the plan should stand by now,
@@ -1065,11 +1065,18 @@ export default function DashboardClient() {
                   onClick={() => setMetric(mt.key)}
                   aria-pressed={on}
                   title={mt.tip}
-                  className={`text-left px-4 py-4 border-b border-slate-100 transition-colors
-                    ${i % 2 === 1 ? 'border-l border-slate-100' : ''}
-                    ${i >= 2 ? 'border-t border-slate-100' : ''} lg:border-t-0
-                    ${i > 0 ? 'lg:border-l lg:border-slate-100' : 'lg:border-l-0'}
-                    ${on ? '' : 'hover:bg-slate-50/60'}`}
+                  // Cards rather than cells of a grid: these are the filter for
+                  // the chart below, and as flush panes divided by hairlines
+                  // they read as a readout rather than as four things to press.
+                  // The border stays one pixel in every state so selecting a
+                  // tile cannot nudge the row; the selected one is marked by
+                  // colour and a ring, neither of which takes up space.
+                  className={`text-left px-3 sm:px-4 py-4 rounded-xl border bg-white shadow-sm
+                    transition-all duration-150
+                    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50
+                    ${on
+                      ? 'border-emerald-500 ring-1 ring-emerald-500/20 shadow-md'
+                      : 'border-emerald-200 hover:border-emerald-400 hover:shadow-md'}`}
                   // The selected tile is washed in its own layer's colour,
                   // fading out towards the chart it is driving. Faded to the
                   // same hue at zero alpha rather than to `transparent`, which
@@ -1082,15 +1089,27 @@ export default function DashboardClient() {
                   <p className={`text-[11px] uppercase tracking-wide font-semibold truncate ${on ? 'text-slate-700' : 'text-slate-400'}`}>
                     {mt.label}
                   </p>
-                  <div className="flex items-center justify-between gap-3 mt-1">
+                  <div className="flex items-center justify-between gap-2 sm:gap-3 mt-1">
                     <div className="min-w-0">
-                      <p className={`text-xl font-bold leading-tight ${actual < 0 ? 'text-red-600' : 'text-slate-900'}`}>
+                      {/* A notch smaller where two cards share a phone: at the
+                          full size the figure outgrows its column and runs
+                          under the ring beside it. */}
+                      <p className={`text-lg sm:text-xl font-bold leading-tight ${actual < 0 ? 'text-red-600' : 'text-slate-900'}`}>
                         {fmt(actual)}
                       </p>
-                      <p className="text-[11px] truncate mt-0.5 text-slate-400">
+                      {/* The verdict sits on its own line rather than trailing
+                          the plan. Together they were one line long enough to
+                          wrap on some cards and not others, which left the four
+                          titles sitting at different heights -- and when it
+                          truncated instead, the verdict was the half that went. */}
+                      <p className="text-[11px] mt-0.5 text-slate-400 truncate">
                         {hasPlan ? `of ${fmt(plan)} plan` : 'no plan for this period'}
-                        {verdict && <span className={`ml-1 font-medium ${verdict.color}`}>· {verdict.label}</span>}
                       </p>
+                      {verdict && (
+                        <p className={`text-[11px] font-medium truncate ${verdict.color}`}>
+                          {verdict.label}
+                        </p>
+                      )}
                     </div>
                     {/* The same ring the portfolio tiles use, so a share of plan
                         is drawn one way across the app. Its colour follows the
