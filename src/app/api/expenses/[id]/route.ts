@@ -18,9 +18,12 @@ export async function PUT(req: Request, { params }: { params: Promise<{ id: stri
   }
 }
 
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const { scope } = await requireScope();
+    // Scoped like every other call: without the request, deleting an expense
+    // while looking at one property removed it from whichever other property
+    // the app happened to be set to.
+    const { scope } = await requireScope(req);
     const { id } = await params;
     const found = await deleteExpense(scope, id);
     if (!found) return NextResponse.json({ error: 'Not found' }, { status: 404 });

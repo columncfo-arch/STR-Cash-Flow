@@ -196,10 +196,36 @@ export interface ForecastOverride {
   monthlyRevenue?: number[]; // 12 monthly gross revenue figures (Jan–Dec) for seasonality distribution
 }
 
+/**
+ * What a property is being held to in a year, layer by layer.
+ *
+ * Every figure is optional and means "somebody set this". A layer left out is
+ * derived from the gross goal at the margins the property has actually run at,
+ * which is all there used to be — see `lib/plan.ts`.
+ */
+export interface PropertyPlan {
+  grossRevenue?: number;
+  netRevenue?: number;
+  /** NOI: before the mortgage, and outside capital spend. */
+  operatingIncome?: number;
+  /** Cash flow: after the whole mortgage payment. */
+  netIncome?: number;
+}
+
 export interface Settings {
   currency: string;
   propertyName: string;
   monthlyPITI: number;
+  /** Year string → what each layer is planned to do that year. */
+  plans?: Record<string, PropertyPlan>;
+  /** Where it is. Not used in any calculation — it is how an owner with four
+   *  units tells them apart. */
+  address?: string;
+  /** What was paid for it, and when. The date also fixes the first month the
+   *  mortgage was owed, so a property bought in May is not charged PITI from
+   *  January. */
+  purchasePrice?: number;
+  purchaseDate?: string;         // YYYY-MM-DD
   /** `YYYY-MM`: the first month the mortgage was owed. Absent ⇒ always owned,
    *  which is how every property behaved before this existed. */
   ownedFrom?: string;

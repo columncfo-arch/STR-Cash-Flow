@@ -10,9 +10,11 @@ import { Settings } from '@/types';
  * read it, and is overlaid here so the two can never drift apart — renaming on
  * the Settings page and renaming in the switcher are the same act.
  */
-export async function GET() {
+export async function GET(req: Request) {
   try {
-    const { account, scope } = await requireScope();
+    // `?property=` is honoured here as it is on PUT, so a page can read one
+    // unit's settings without first making it the one the whole app is on.
+    const { account, scope } = await requireScope(req);
     const settings = await loadSettings(scope);
     const property = account.properties.find(p => p.id === scope.propertyId);
     return NextResponse.json({

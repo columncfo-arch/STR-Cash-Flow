@@ -259,10 +259,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   function layerPacing(key: LayerKey, from: ReturnType<typeof totalsOf> = totals) {
     const target = from.plan[key];
     const actual = from.actual[key];
-    if (target == null) return { pct: null, variance: null, status: pacingStatus(null) };
+    if (target == null) return { pct: null, target: null, status: pacingStatus(null) };
     const variance = actual - target;
     const variancePct = target !== 0 ? (variance / Math.abs(target)) * 100 : null;
-    return { pct: planShare(actual, target), variance, status: pacingStatus(variancePct) };
+    return { pct: planShare(actual, target), target, status: pacingStatus(variancePct) };
   }
 
   return (
@@ -343,7 +343,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {LAYERS.map(layer => {
-          const { pct, variance, status } = layerPacing(layer.key, portfolio);
+          const { pct, target, status } = layerPacing(layer.key, portfolio);
           const value = portfolio.actual[layer.key];
           return (
             <div key={layer.key} className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 py-4">
@@ -356,10 +356,12 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                   <p className={`text-xl font-bold leading-tight ${value < 0 ? 'text-red-600' : 'text-slate-900'}`}>
                     {fmt(value)}
                   </p>
-                  <p className={`text-[11px] truncate mt-0.5 ${variance == null ? 'text-slate-400' : status.color}`}>
-                    {variance == null
-                      ? 'no plan set'
-                      : `${variance >= 0 ? '+' : '−'}${fmt(Math.abs(variance))} vs plan`}
+                  {/* The plan itself, not the gap to it. A gap is a number
+                      with nothing to measure it against: "+$7,586 vs plan"
+                      says nothing about whether the plan was $8,000 or
+                      $80,000. */}
+                  <p className={`text-[11px] truncate mt-0.5 ${target == null ? 'text-slate-400' : status.color}`}>
+                    {target == null ? 'no plan set' : `of ${fmt(target)} plan`}
                   </p>
                 </div>
                 <PacingRing

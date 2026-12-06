@@ -12,7 +12,7 @@ import OccupancyCalendar from '@/components/OccupancyCalendar';
 import { monthCalendar, vacancyAcross } from '@/lib/calendar';
 import MonthStepper from '@/components/MonthStepper';
 import { MonthProgressChart, ProgressPoint } from '@/components/DayCharts';
-import { YearVarianceChart, VarianceDatum, ChartMilestone } from '@/components/YearVarianceChart';
+import { YearMonthChart, MonthDatum, ChartMilestone } from '@/components/YearMonthChart';
 import { effectiveEnd } from '@/lib/lease';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -230,7 +230,19 @@ function MonthPnL({ m, fmt }: { m: MonthlyStatement; fmt: (n: number) => string 
 }
 
 
-export default function DashboardClient() {
+/**
+ * One property's year.
+ *
+ * `propertyId` names the unit this is reporting on. Without one it reports
+ * whichever property the account is set to, which is how the single-property
+ * dashboard has always worked; with one, every call it makes carries the id, so
+ * a property's own page can show its figures without first switching the whole
+ * app over to it.
+ */
+export default function DashboardClient({ propertyId }: { propertyId?: string } = {}) {
+  /** Scopes a call to this property, where one was named. */
+  const scoped = (path: string) =>
+    propertyId ? `${path}${path.includes('?') ? '&' : '?'}property=${encodeURIComponent(propertyId)}` : path;
   const [statement, setStatement] = useState<AnnualStatement | null>(null);
   const [prevStatement, setPrevStatement] = useState<AnnualStatement | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -275,14 +287,15 @@ export default function DashboardClient() {
   const [viewMonthIdx, setViewMonthIdx] = useState(now.getMonth());
 
   useEffect(() => {
-    fetch('/api/income-statement?year=' + year)
+    fetch(scoped('/api/income-statement?year=' + year))
       .then(r => r.json())
       .then(d => setStatement(d.statement));
-    fetch('/api/income-statement?year=' + (year - 1)).then(r => r.json()).then(d => setPrevStatement(d.statement));
-    fetch('/api/settings').then(r => r.json()).then(setSettings);
+    fetch(scoped('/api/income-statement?year=' + (year - 1))).then(r => r.json()).then(d => setPrevStatement(d.statement));
+    fetch(scoped('/api/settings')).then(r => r.json()).then(setSettings);
     // A unit let nightly has none, and then nothing below it draws anything
-    fetch('/api/leases').then(r => r.json()).then(d => setLeases(d.leases ?? [])).catch(() => {});
-  }, []);
+    fetch(scoped('/api/leases')).then(r => r.json()).then(d => setLeases(d.leases ?? [])).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propertyId]);
 
 
   const fmt = (n: number) =>
@@ -339,7 +352,7 @@ export default function DashboardClient() {
     const overrides = { ...(settings.forecastOverrides ?? {}) };
     overrides[String(year)] = { ...(overrides[String(year)] ?? {}), revenue: val };
     const updated = { ...settings, forecastOverrides: overrides };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+    await fetch(scoped('/api/settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
     setSettings(updated);
     setEditingTarget(false);
   }
@@ -351,7 +364,7 @@ export default function DashboardClient() {
     const overrides = { ...(settings.forecastOverrides ?? {}) };
     overrides[priorYear] = { ...(overrides[priorYear] ?? {}), monthlyRevenue: values };
     const updated = { ...settings, forecastOverrides: overrides };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+    await fetch(scoped('/api/settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
     setSettings(updated);
   }
 
@@ -368,7 +381,7 @@ export default function DashboardClient() {
     const val = parseFloat(occTargetInput);
     if (isNaN(val)) return;
     const updated = { ...settings, targetOccupancyPct: val };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+    await fetch(scoped('/api/settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
     setSettings(updated);
     setEditingOccTarget(false);
   }
@@ -378,7 +391,7 @@ export default function DashboardClient() {
     const val = parseFloat(adrTargetInput);
     if (isNaN(val)) return;
     const updated = { ...settings, targetAdr: val };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
+    await fetch(scoped('/api/settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
     setSettings(updated);
     setEditingAdrTarget(false);
   }
@@ -692,34 +705,28 @@ export default function DashboardClient() {
   })();
 
   /**
-   * The year as the gap to plan, month by month, for the selected layer.
+   * The year month by month for the selected layer: what each month did, and
+   * the plan running across them.
    *
-   * A dated layer can compare the month in progress like with like: what has
-   * been earned against the plan prorated to today, so a month half elapsed does
-   * not read as a miss. The layers below it cannot — a month's costs land whole
-   * while its revenue is still arriving — so for those the month in progress
-   * gets no bar at all and the day-by-day chart reports it instead.
+   * Every month carries its figure, including ones with no plan behind them —
+   * a month nobody set a number for still earned what it earned, and leaving
+   * its bar out made a hole in the year that looked like a hole in the
+   * revenue.
    *
-   * Months not yet reached show what is already booked against their whole plan,
-   * drawn grey: that gap is revenue left to sell, not revenue missed.
+   * Months not yet reached are drawn grey: those bars are what is already on
+   * the books, not what was earned.
    */
-  const varianceData: VarianceDatum[] = statement?.months.map((m, i) => {
-    const plan = monthlyPlans[metric][i];
-    const actual = m[metric];
-    return {
-      name: MONTHS[i],
-      variance: plan == null ? null : actual - plan,
-      actual,
-      actualLine: plan == null ? null : actual,
-      target: plan ?? null,
-      isCurrent: i === currentMonthIdx,
-      // Grey from the month in progress onward. Those months are still
-      // selling, so the gap below the line is revenue left to sell rather
-      // than revenue missed — which is how the months past today were already
-      // drawn, and now how the one in progress is too.
-      isForecast: i >= currentMonthIdx,
-    };
-  }) ?? [];
+  const monthChartData: MonthDatum[] = statement?.months.map((m, i) => ({
+    name: MONTHS[i],
+    actual: m[metric],
+    target: monthlyPlans[metric][i] ?? null,
+    isCurrent: i === currentMonthIdx,
+    // Grey from the month in progress onward. Those months are still selling,
+    // so a bar under the line is revenue left to sell rather than revenue
+    // missed — which is how the months past today were already drawn, and now
+    // how the one in progress is too.
+    isForecast: i >= currentMonthIdx,
+  })) ?? [];
 
   /**
    * The lease dates falling in this year, against the months they fall in.
@@ -1062,8 +1069,8 @@ export default function DashboardClient() {
             />
           ) : (
             <>
-              <YearVarianceChart
-                data={varianceData}
+              <YearMonthChart
+                data={monthChartData}
                 fmt={fmt}
                 selectedIndex={selectedMonth}
                 onSelect={handleChartClick}

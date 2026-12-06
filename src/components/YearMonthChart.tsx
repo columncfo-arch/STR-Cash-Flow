@@ -1,0 +1,191 @@
+'use client';
+import {
+  ComposedChart, Bar, Line, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
+  ReferenceDot,
+} from 'recharts';
+
+/**
+ * A lease date, plotted against the month it falls in.
+ *
+ * Amber is a deadline to give or receive notice and can still be acted on; red
+ * is a tenancy ending and a unit standing empty unless it is re-let. A unit let
+ * nightly has no leases, so it has no dots — the conditional rendering falls
+ * out of the data rather than needing a rule about models.
+ */
+export type ChartMilestone = {
+  /** The month's own label, which is what the category axis is keyed on. */
+  month: string;
+  kind: 'notice' | 'end';
+  label: string;
+};
+
+/** A month, and what it was held to. */
+export type MonthDatum = {
+  name: string;
+  /** What the month actually did. */
+  actual: number;
+  /** What it was supposed to do, or null where nothing was planned for it. */
+  target: number | null;
+  isCurrent: boolean;
+  /** A month still ahead: `actual` is what is booked, not what was earned. */
+  isForecast?: boolean;
+};
+
+/** Money ticks: whole dollars while small, thousands above, sign in front. */
+const moneyTick = (v: number) => {
+  const abs = Math.abs(v);
+  const s = abs >= 1000 ? `$${(abs / 1000).toFixed(abs >= 10000 ? 0 : 1)}k` : `$${Math.round(abs)}`;
+  return v < 0 ? `−${s}` : s;
+};
+
+function MonthTooltip({
+  active, payload, fmt, actualLabel, pendingNote,
+}: {
+  active?: boolean;
+  payload?: { payload: MonthDatum }[];
+  fmt: (n: number) => string;
+  actualLabel: string;
+  pendingNote: string;
+}) {
+  if (!active || !payload?.length) return null;
+  const d = payload[0].payload;
+  const gap = d.target == null ? null : d.actual - d.target;
+
+  return (
+    <div className="bg-white border border-slate-200 rounded-lg shadow-lg p-3 text-sm min-w-[200px]">
+      {/* "Booked", not "so far": these months carry everything sold for them,
+          including stays that have not happened yet. */}
+      <p className="font-semibold text-slate-800 mb-2">{d.name}{d.isForecast ? ' · booked' : ''}</p>
+      <div className="flex justify-between gap-6">
+        <span className="text-slate-500">{actualLabel}</span>
+        <span className="font-semibold">{fmt(d.actual)}</span>
+      </div>
+      {d.target == null ? (
+        <p className="text-slate-400 text-xs mt-2 pt-2 border-t border-slate-100">{pendingNote}</p>
+      ) : (
+        <>
+          <div className="flex justify-between gap-6">
+            <span className="text-slate-500">Plan</span>
+            <span className="font-medium text-slate-600">{fmt(d.target)}</span>
+          </div>
+          <div className="flex justify-between gap-6 border-t border-slate-100 mt-2 pt-2">
+            <span className="text-slate-500">{gap! >= 0 ? 'Over plan' : 'Under plan'}</span>
+            <span className={`font-semibold ${gap! >= 0 ? 'text-emerald-600' : 'text-red-600'}`}>
+              {gap! >= 0 ? '+' : '−'}{fmt(Math.abs(gap!))}
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A year, month by month, at the level each month actually reached.
+ *
+ * This used to plot the *gap* to plan — bars above and below a zero line that
+ * was the target, with the level itself behind them as a faint line on a second
+ * axis of its own. It was unreadable. A month that earned more than the one
+ * before it could draw a deeper red bar, two axes meant two different zeros,
+ * and a tenancy paying more rent than the last one looked like a loss. The
+ * question people actually ask of a year chart is how much each month made.
+ *
+ * So the bar is the month's own figure and the plan runs across it as a line.
+ * The comparison is still there — a bar under the line missed, one over it beat
+ * — and it reads without a legend. Colour carries the same meaning it did:
+ * green at or above plan, red below, grey for months nobody has lived yet,
+ * whose bars are what is on the books rather than what was earned.
+ */
+export function YearMonthChart({
+  data, fmt, selectedIndex, onSelect, actualLabel = 'Earned', pendingNote = 'No plan for this month',
+  milestones = [],
+}: {
+  data: MonthDatum[];
+  fmt: (n: number) => string;
+  /** Dims the other months, for the month drill-down. */
+  selectedIndex: number | null;
+  onSelect: (data: unknown) => void;
+  actualLabel?: string;
+  pendingNote?: string;
+  /** Lease dates to mark on the months they fall in. */
+  milestones?: ChartMilestone[];
+}) {
+  // Cash flow runs below zero, and a zero line only earns its ink when
+  // something crosses it
+  const hasNegative = data.some(d => d.actual < 0 || (d.target ?? 0) < 0);
+
+  return (
+    <ResponsiveContainer width="100%" height={300}>
+      <ComposedChart data={data} onClick={onSelect} style={{ cursor: 'pointer' }} barCategoryGap="25%">
+        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+        <XAxis dataKey="name" tick={(props) => {
+          const { x, y, payload, index } = props;
+          const isSelected = index === selectedIndex;
+          return (
+            <g transform={`translate(${x},${y})`}>
+              <text
+                x={0} y={0} dy={16}
+                textAnchor="middle"
+                fontSize={12}
+                fontWeight={isSelected ? 700 : 400}
+                fill={isSelected ? '#0f172a' : '#94a3b8'}
+              >
+                {payload.value}
+              </text>
+              {isSelected && (
+                <line x1={-20} y1={4} x2={20} y2={4} stroke="#0f172a" strokeWidth={2} />
+              )}
+            </g>
+          );
+        }} />
+        <YAxis tick={{ fontSize: 12 }} tickFormatter={moneyTick} width={60} />
+        <Tooltip
+          cursor={{ fill: '#0f172a0a' }}
+          content={(props) => (
+            <MonthTooltip
+              active={props.active}
+              payload={props.payload as unknown as { payload: MonthDatum }[]}
+              fmt={fmt}
+              actualLabel={actualLabel}
+              pendingNote={pendingNote}
+            />
+          )}
+        />
+        {hasNegative && <ReferenceLine y={0} stroke="#475569" strokeWidth={1.5} />}
+        <Bar dataKey="actual" isAnimationActive={false}>
+          {data.map((d, i) => (
+            <Cell
+              key={i}
+              // Grey for months still ahead: a bar under the line there is
+              // revenue left to sell, not revenue missed
+              fill={d.isForecast ? '#e2e8f0'
+                : d.target == null ? '#94a3b8'
+                : d.actual >= d.target ? '#10b981' : '#f43f5e'}
+              opacity={selectedIndex === null || selectedIndex === i ? 1 : 0.25}
+            />
+          ))}
+        </Bar>
+        {/* Over the bars, because it is the thing they are measured against.
+            Animation off, as on the month charts: the period toggle and the
+            month drill-down swap these in and out, and redrawing on every
+            click is noise. */}
+        <Line
+          dataKey="target" type="monotone"
+          stroke="#475569" strokeWidth={2} strokeDasharray="4 3" dot={false} connectNulls={false}
+          isAnimationActive={false}
+        />
+        {/* Hung off the zero line: a dot on a bar would move with the bar.
+            Small and unlabelled — what each one is belongs to the line beneath
+            the chart, which has room for a date and a name. */}
+        {milestones.map(m => (
+          <ReferenceDot
+            key={`${m.month}-${m.kind}-${m.label}`}
+            x={m.month} y={0} r={4}
+            fill={m.kind === 'notice' ? '#f59e0b' : '#ef4444'}
+            stroke="#fff" strokeWidth={1.5}
+          />
+        ))}
+      </ComposedChart>
+    </ResponsiveContainer>
+  );
+}
