@@ -2,7 +2,7 @@ export type Platform = 'airbnb' | 'booking' | 'vrbo' | 'direct' | 'other';
 
 export type LoanStructure = 'fixed' | 'arm' | 'interest_only';
 
-export type ExpenseCategory = 'cleaning' | 'electric' | 'water' | 'internet' | 'yard_care' | 'supplies' | 'refund' | 'maintenance' | 'other';
+export type ExpenseCategory = 'cleaning' | 'electric' | 'water' | 'internet' | 'yard_care' | 'supplies' | 'refund' | 'maintenance' | 'capex' | 'other';
 
 export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'cleaning', label: 'Cleaning' },
@@ -13,6 +13,7 @@ export const EXPENSE_CATEGORIES: { value: ExpenseCategory; label: string }[] = [
   { value: 'supplies', label: 'Supplies' },
   { value: 'refund', label: 'Guest Refund' },
   { value: 'maintenance', label: 'Maintenance' },
+  { value: 'capex', label: 'Capital Expenditure' },
   { value: 'other', label: 'Other' },
 ];
 
@@ -293,6 +294,14 @@ export interface PnLSummary {
   netRevenue: number;
   expensesByCategory: Record<ExpenseCategory, number>;
   ownerTaxes: number;        // lodging tax owner must remit directly (VRBO)
+  /**
+   * Money spent on the asset rather than on running it — a roof, an HVAC, a
+   * renovation. Deliberately outside operating expenses, and so outside NOI:
+   * a capital item is not a cost of letting the place this year, and counting
+   * it as one makes a good year holding one big repair look like a bad year.
+   * Reported on its own, below the operating result.
+   */
+  capitalExpenses: number;
   totalOperatingExpenses: number;
   operatingIncome: number;
   piti: number;

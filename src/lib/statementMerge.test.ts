@@ -4,7 +4,7 @@ import type { AnnualStatement, MonthlyStatement } from '@/types';
 
 const EMPTY_EXPENSES = {
   cleaning: 0, electric: 0, water: 0, internet: 0, yard_care: 0,
-  supplies: 0, refund: 0, maintenance: 0, other: 0,
+  supplies: 0, refund: 0, maintenance: 0, capex: 0, other: 0,
 };
 const EMPTY_PLATFORMS = {
   airbnb: { income: 0, nights: 0, bookings: 0 },
@@ -20,7 +20,7 @@ const month = (over: Partial<MonthlyStatement> = {}): MonthlyStatement => ({
   byPlatform: structuredClone(EMPTY_PLATFORMS),
   grossRevenue: 0, leaseRevenue: 0, platformFees: 0, fastPayFees: 0, taxRemitted: 0,
   refunds: 0, netRevenue: 0, expensesByCategory: structuredClone(EMPTY_EXPENSES),
-  ownerTaxes: 0, totalOperatingExpenses: 0, operatingIncome: 0, piti: 0,
+  ownerTaxes: 0, capitalExpenses: 0, totalOperatingExpenses: 0, operatingIncome: 0, piti: 0,
   mortgageInterest: 0, mortgagePrincipal: 0, mortgageTaxesInsurance: 0,
   netProfit: 0, netIncome: 0,
   ...over,
@@ -32,7 +32,7 @@ const year = (months: MonthlyStatement[]): AnnualStatement => ({
   byPlatform: structuredClone(EMPTY_PLATFORMS),
   grossRevenue: 0, leaseRevenue: 0, platformFees: 0, fastPayFees: 0, taxRemitted: 0,
   refunds: 0, netRevenue: 0, expensesByCategory: structuredClone(EMPTY_EXPENSES),
-  ownerTaxes: 0, totalOperatingExpenses: 0, operatingIncome: 0, piti: 0,
+  ownerTaxes: 0, capitalExpenses: 0, totalOperatingExpenses: 0, operatingIncome: 0, piti: 0,
   mortgageInterest: 0, mortgagePrincipal: 0, mortgageTaxesInsurance: 0,
   netProfit: 0, netIncome: 0,
 });

@@ -20,7 +20,7 @@ import { ownsMonth, pitiMonthsIn } from '@/lib/ownership';
 import { getDaysInMonth } from 'date-fns';
 
 const PLATFORMS: Platform[] = ['airbnb', 'booking', 'vrbo', 'direct', 'other'];
-const EXPENSE_CATS: ExpenseCategory[] = ['cleaning', 'electric', 'water', 'internet', 'yard_care', 'supplies', 'refund', 'maintenance', 'other'];
+const EXPENSE_CATS: ExpenseCategory[] = ['cleaning', 'electric', 'water', 'internet', 'yard_care', 'supplies', 'refund', 'maintenance', 'capex', 'other'];
 
 function emptyPlatformBreakdown() {
   return Object.fromEntries(
@@ -69,6 +69,9 @@ function buildPnL(
   );
 
   const refunds = expensesByCategory.refund;
+  // Spent on the asset, not on running it. Left out of operating expenses on
+  // purpose, so one roof does not read as a bad year of letting.
+  const capitalExpenses = expensesByCategory.capex;
   const netRevenue = grossRevenue - platformFees - fastPayFees - taxRemitted - refunds;
 
   const totalOperatingExpenses =
@@ -103,6 +106,7 @@ function buildPnL(
     netRevenue,
     expensesByCategory,
     ownerTaxes,
+    capitalExpenses,
     totalOperatingExpenses,
     operatingIncome,
     piti,

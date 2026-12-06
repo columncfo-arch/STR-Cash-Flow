@@ -16,7 +16,7 @@ import { daysInMonth } from '@/lib/calendar';
 /** The money fields, every one of which adds. */
 const SUMMED = [
   'grossRevenue', 'leaseRevenue', 'platformFees', 'fastPayFees', 'taxRemitted',
-  'refunds', 'netRevenue', 'ownerTaxes', 'totalOperatingExpenses', 'operatingIncome',
+  'refunds', 'netRevenue', 'ownerTaxes', 'capitalExpenses', 'totalOperatingExpenses', 'operatingIncome',
   'piti', 'mortgageInterest', 'mortgagePrincipal', 'mortgageTaxesInsurance',
   'netProfit', 'netIncome',
 ] as const;

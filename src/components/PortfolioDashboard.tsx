@@ -83,7 +83,6 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
 
   const [data, setData] = useState<{ currency: string; entries: PortfolioEntry[] } | null>(null);
   const [period, setPeriod] = useState<Period>('ytd');
-  const [sortBy, setSortBy] = useState<LayerKey>('netIncome');
   const [focused, setFocused] = useState<string | null>(null);
   // Which way of letting is in view. The roll-up above the table narrows with
   // it, because a total over both models answers a question nobody asked.
@@ -218,11 +217,13 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const portfolio = useMemo(() => totalsOf(rows), [rows]);
   const totals = useMemo(() => totalsOf(inView), [inView]);
 
-  // Worst first. An average hides the one unit losing money, and the whole
-  // point of a portfolio view is that it cannot.
+  // Worst cash flow first. An average hides the one unit losing money, and the
+  // whole point of a portfolio view is that it cannot. Cash flow is the bottom
+  // of the four layers, so ordering by anything above it only reshuffles units
+  // that are already ranked by the figure that decides whether to keep them.
   const sorted = useMemo(
-    () => [...inView].sort((a, b) => a[sortBy] - b[sortBy]),
-    [inView, sortBy],
+    () => [...inView].sort((a, b) => a.netIncome - b.netIncome),
+    [inView],
   );
 
   /** Make a property the one the whole app is showing, not just these tiles. */
@@ -412,27 +413,12 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
           <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-2">
             <span className="text-xs uppercase tracking-wide text-slate-900 font-semibold">Properties</span>
             <span className="text-[11px] text-slate-400 flex items-center gap-1">
-              worst first
+              worst cash flow first
               <InfoTip label="Why the order">
-                Sorted lowest first, so the unit losing money is the one you see. A portfolio average will
-                always hide it otherwise.
+                Sorted by cash flow, lowest first, so the unit losing money is the one you see. A portfolio
+                average will always hide it otherwise.
               </InfoTip>
             </span>
-            <div className="flex flex-wrap items-center gap-1 ml-auto">
-              {LAYERS.map(l => (
-                <button
-                  key={l.key}
-                  onClick={() => setSortBy(l.key)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                    sortBy === l.key
-                      ? 'bg-slate-900 text-white'
-                      : 'border border-slate-200 text-slate-500 hover:border-slate-300'
-                  }`}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           <div className="overflow-x-auto">

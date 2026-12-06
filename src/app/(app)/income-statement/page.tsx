@@ -56,7 +56,8 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
   let fastPayFees = 0;
   let taxRemitted = 0;
   let ownerTaxes = 0;
-  const expensesByCategory = { cleaning: 0, electric: 0, water: 0, internet: 0, yard_care: 0, supplies: 0, refund: 0, maintenance: 0, other: 0 };
+  let capitalExpenses = 0;
+  const expensesByCategory = { cleaning: 0, electric: 0, water: 0, internet: 0, yard_care: 0, supplies: 0, refund: 0, maintenance: 0, capex: 0, other: 0 };
 
   for (const m of months) {
     totalNights += m.totalNights;
@@ -67,6 +68,7 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
     fastPayFees += m.fastPayFees;
     taxRemitted += m.taxRemitted;
     ownerTaxes += m.ownerTaxes;
+    capitalExpenses += m.capitalExpenses;
     refunds += m.refunds;
     totalOperatingExpenses += m.totalOperatingExpenses;
     piti += m.piti;
@@ -92,7 +94,7 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
 
   return {
     grossRevenue, leaseRevenue, platformFees, fastPayFees, taxRemitted, refunds, netRevenue,
-    expensesByCategory, ownerTaxes, totalOperatingExpenses,
+    expensesByCategory, ownerTaxes, capitalExpenses, totalOperatingExpenses,
     operatingIncome, piti,
     mortgageInterest, mortgagePrincipal, mortgageTaxesInsurance,
     netProfit, netIncome,
@@ -266,6 +268,20 @@ export default function IncomeStatementPage() {
             )}
             {hasPITI && !splitDerived && (
               <Row label="Cash Flow" value={pnl.netIncome} bold separator accent />
+            )}
+
+            {/* Capital spend is not an operating expense: it buys an asset
+                rather than running one, so it sits below every total and is
+                excluded from NOI. */}
+            {pnl.capitalExpenses > 0 && (
+              <>
+                <tr>
+                  <td colSpan={2} className="px-4 pt-3 pb-1 text-xs font-semibold text-slate-400 uppercase tracking-wide border-t border-slate-100">
+                    Capital Expenditures (excluded from NOI)
+                  </td>
+                </tr>
+                <Row label="Capital Expenditures" value={pnl.capitalExpenses} indent negative />
+              </>
             )}
           </tbody>
         </table>

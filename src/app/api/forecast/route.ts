@@ -65,8 +65,10 @@ function computeMonthActuals(
   const cleaning = cleaningExpense(
     mExpenses.filter(e => e.category === 'cleaning'), cleaningFeePerBooking, mBookings,
   );
+  // Capital items are spent on the asset rather than on running it, so they
+  // stay out of operating expenses here as they do in the statement.
   const manualExp = mExpenses
-    .filter(e => e.category !== 'refund' && e.category !== 'cleaning')
+    .filter(e => e.category !== 'refund' && e.category !== 'cleaning' && e.category !== 'capex')
     .reduce((s, e) => s + e.amount, 0);
   // Rent is revenue. Without it a unit let on a tenancy rather than by the
   // night reported nothing earned against a full year of mortgage, which is
@@ -131,7 +133,7 @@ async function forecastFor(scope: Scope, horizon: number) {
         yrBookings,
       );
       const manualExpenses = yrExpenses
-        .filter(e => e.category !== 'refund' && e.category !== 'cleaning')
+        .filter(e => e.category !== 'refund' && e.category !== 'cleaning' && e.category !== 'capex')
         .reduce((s, e) => s + e.amount, 0);
       actualsByYear.set(yr, {
         // $0 bookings are cancellations; counting their nights would drag the
