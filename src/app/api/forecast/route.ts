@@ -1,6 +1,10 @@
 import { NextResponse } from 'next/server';
 import { cleaningExpense } from '@/lib/cleaning';
-import { allScopes, loadBookings, loadExpenses, loadSettings, type Scope } from '@/lib/storage';
+import {
+  allScopes, loadBookings, loadExpenses, loadLeaseCharges, loadLeases, loadSettings, type Scope,
+} from '@/lib/storage';
+import { leaseTotalsForMonth } from '@/lib/lease';
+import type { Lease, LeaseCharge } from '@/types';
 import { requireScope, unauthorized } from '@/lib/auth';
 import { ForecastYear, Expense } from '@/types';
 import { basisFor, mergeBasis, mergeRows } from '@/lib/forecastAggregate';
@@ -34,6 +38,8 @@ interface MonthActuals {
 function computeMonthActuals(
   allBookings: ReturnType<typeof Array.prototype.filter>[0][],
   allExpenses: Expense[],
+  allLeases: Lease[],
+  allLeaseCharges: LeaseCharge[],
   year: number,
   monthIdx: number, // 0-indexed
   cleaningFeePerBooking: number,
@@ -61,8 +67,12 @@ function computeMonthActuals(
   const manualExp = mExpenses
     .filter(e => e.category !== 'refund' && e.category !== 'cleaning')
     .reduce((s, e) => s + e.amount, 0);
+  // Rent is revenue. Without it a unit let on a tenancy rather than by the
+  // night reported nothing earned against a full year of mortgage, which is
+  // not a forecast of that property but of an empty one.
+  const { revenue: leaseRevenue } = leaseTotalsForMonth(allLeases, allLeaseCharges, prefix);
   return {
-    grossRevenue: gross,
+    grossRevenue: gross + leaseRevenue,
     platformFees: svcFees + fastPayFees + taxRemitted,
     operatingExpenses: manualExp + cleaning + ownerTaxes,
   };
@@ -70,9 +80,11 @@ function computeMonthActuals(
 
 /** One property's forecast: its rows, and what its returns are measured on. */
 async function forecastFor(scope: Scope, horizon: number) {
-    const [allBookings, allExpenses, settings] = await Promise.all([
+    const [allBookings, allExpenses, allLeases, allLeaseCharges, settings] = await Promise.all([
       loadBookings(scope),
       loadExpenses(scope),
+      loadLeases(scope),
+      loadLeaseCharges(scope),
       loadSettings(scope),
     ]);
 
@@ -99,7 +111,13 @@ async function forecastFor(scope: Scope, horizon: number) {
     const actualsByYear = new Map<number, MonthActuals>();
     for (const yr of [...historicalYears, currentYear]) {
       const yrBookings = allBookings.filter(b => b.checkIn.startsWith(String(yr)));
-      const gross = yrBookings.reduce((s, b) => s + b.income, 0);
+      // Rent, month by month, so a part-year tenancy counts only the months it
+      // actually covered rather than a flat twelve.
+      const yrLeaseRevenue = Array.from({ length: 12 }, (_, m) =>
+        leaseTotalsForMonth(
+          allLeases, allLeaseCharges, `${yr}-${String(m + 1).padStart(2, '0')}`,
+        ).revenue).reduce((t, v) => t + v, 0);
+      const gross = yrBookings.reduce((s, b) => s + b.income, 0) + yrLeaseRevenue;
       const svcFees = yrBookings.reduce((s, b) => s + (b.platformFee ?? 0), 0);
       const fastPayFees = yrBookings.reduce((s, b) => s + (b.fastPayFee ?? 0), 0);
       const taxRemitted = yrBookings.reduce((s, b) => s + (b.taxRemitted ?? 0) + (b.taxWithheld ?? 0), 0);
@@ -193,7 +211,10 @@ async function forecastFor(scope: Scope, horizon: number) {
         // For each remaining month, use prior year's monthly figure × growth
         const priorYearForForecast = lastFullYear ?? (currentYear - 1);
         for (let m = currentMonthIdx + 1; m <= 11; m++) {
-          const prior = computeMonthActuals(allBookings, allExpenses, priorYearForForecast, m, settings.cleaningFeePerBooking ?? 0);
+          const prior = computeMonthActuals(
+            allBookings, allExpenses, allLeases, allLeaseCharges,
+            priorYearForForecast, m, settings.cleaningFeePerBooking ?? 0,
+          );
           const projGross = Math.round(prior.grossRevenue * growthFactor);
           fcastGross += projGross;
           // If a forward-looking fee rate override is set, apply it to projected gross

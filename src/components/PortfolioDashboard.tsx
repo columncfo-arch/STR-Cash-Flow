@@ -541,7 +541,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
               >
                 {opt.label}
                 <span className="ml-1.5 text-[10px] opacity-60">
-                  {opt.id === 'all' ? rows.length : rows.filter(r => r.model === opt.id).length}
+                  {rowsForModel(rows, opt.id).length}
                 </span>
               </button>
             ))}
