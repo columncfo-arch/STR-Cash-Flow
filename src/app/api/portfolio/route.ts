@@ -4,7 +4,7 @@ import { AuthError } from '@/lib/auth';
 import { allScopes, loadLeases, loadSettings } from '@/lib/storage';
 import { buildAnnualStatement } from '@/lib/statement';
 import { depositsHeld, effectiveEnd, isActiveOn } from '@/lib/lease';
-import { AnnualStatement, Lease, MonthlyStatement, Property } from '@/types';
+import { AnnualStatement, Lease, MonthlyStatement, Property, PropertyPlan } from '@/types';
 import { isoDate } from '@/lib/dateRange';
 
 /** A date on a lease that is worth seeing coming. */
@@ -65,6 +65,9 @@ export interface PortfolioEntry {
    *  of the payload for figures nothing on that page reads. */
   statement: Omit<AnnualStatement, 'months'> & { months: Omit<MonthlyStatement, 'bookings'>[] };
   target: {
+    /** What each layer is held to this year, where somebody set it. A layer
+     *  left out is still derived from the gross goal at `priorMargins`. */
+    plan: PropertyPlan | null;
     /** The year's gross revenue goal, if one has been set for this unit. */
     annualRevenue: number | null;
     /** Last year's twelve actuals, which is how the goal is split across months. */
@@ -133,6 +136,7 @@ export async function GET(req: Request) {
             months: statement.months.map(stripBookings),
           },
           target: {
+            plan: settings.plans?.[String(year)] ?? null,
             annualRevenue: override?.revenue ?? null,
             priorMonthlyRevenue: prior && prior.some(v => v > 0) ? prior : null,
             occupancyPct: settings.targetOccupancyPct ?? null,

@@ -333,8 +333,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const growthPct = settings?.forecastGrowthByYear?.[String(year)] ?? settings?.forecastGrowthPct ?? 0;
   const growthFactor = growthPct / 100;
 
-  // Manual annual target from forecast overrides (same field the LT Forecast page uses)
-  const manualTarget = settings?.forecastOverrides?.[String(year)]?.revenue ?? null;
+  // The year's gross goal: the one set on the property's plan, or — for a
+  // property whose target predates plans — the revenue override the LT
+  // Forecast page writes.
+  const manualTarget = settings?.plans?.[String(year)]?.grossRevenue
+    ?? settings?.forecastOverrides?.[String(year)]?.revenue
+    ?? null;
 
   // Stored prior-year monthly actuals for seasonality — takes precedence over database records
   const storedPriorMonthly = settings?.forecastOverrides?.[String(year - 1)]?.monthlyRevenue ?? null;
@@ -349,9 +353,11 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     if (!settings) return;
     const val = parseFloat(targetInput);
     if (isNaN(val) || val <= 0) return;
-    const overrides = { ...(settings.forecastOverrides ?? {}) };
-    overrides[String(year)] = { ...(overrides[String(year)] ?? {}), revenue: val };
-    const updated = { ...settings, forecastOverrides: overrides };
+    // Into the plan, which is where a goal lives now — not into the year's
+    // revenue override, which is what the year actually did
+    const plans = { ...(settings.plans ?? {}) };
+    plans[String(year)] = { ...(plans[String(year)] ?? {}), grossRevenue: val };
+    const updated = { ...settings, plans };
     await fetch(scoped('/api/settings'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated) });
     setSettings(updated);
     setEditingTarget(false);
@@ -493,12 +499,33 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const atMargin = (margin: number | null) =>
     monthlyForecasts.map(v => (v == null || margin == null ? null : Math.round(v * margin)));
 
+  /**
+   * A layer's own annual plan, spread across the months in the same shape the
+   * gross goal takes.
+   *
+   * A figure somebody set for the year beats anything derived from it, but it
+   * still has to land month by month to be paced against — and it lands the
+   * way revenue does, not in even twelfths, or a January would read ahead and
+   * a July behind for reasons that have nothing to do with how either was run.
+   */
+  const planShape = monthlyForecasts.reduce<number>((s, v) => s + (v ?? 0), 0);
+  const spreadPlan = (annual: number | undefined): (number | null)[] | null => {
+    if (annual == null || planShape <= 0) return null;
+    return monthlyForecasts.map(v => (v == null ? null : Math.round(annual * (v / planShape))));
+  };
+  const setPlan = settings?.plans?.[String(year)];
+  // Cash flow is spread before the mortgage and charged it whole each month,
+  // for the same reason the derived version is: the payment is fixed.
+  const setNetIncomePlan = setPlan?.netIncome == null
+    ? null
+    : spreadPlan(setPlan.netIncome + monthlyPITI * 12)?.map(v => (v == null ? null : v - monthlyPITI)) ?? null;
+
   /** Each layer's plan for every month of this year, Jan–Dec. */
   const monthlyPlans: Record<MetricKey, (number | null)[]> = {
     grossRevenue: monthlyForecasts,
-    netRevenue: atMargin(prevNetRevenueMargin),
-    operatingIncome: atMargin(prevOperatingMargin),
-    netIncome: monthlyNetForecasts,
+    netRevenue: spreadPlan(setPlan?.netRevenue) ?? atMargin(prevNetRevenueMargin),
+    operatingIncome: spreadPlan(setPlan?.operatingIncome) ?? atMargin(prevOperatingMargin),
+    netIncome: setNetIncomePlan ?? monthlyNetForecasts,
   };
 
   // ── Selected period ────────────────────────────────────────────────────────

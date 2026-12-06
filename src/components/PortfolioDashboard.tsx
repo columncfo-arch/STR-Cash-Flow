@@ -1,7 +1,10 @@
 'use client';
 import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft, ArrowRight, Building2, Plus } from 'lucide-react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { ArrowRight, Building2, Plus } from 'lucide-react';
 import { pacingStatus, planShare } from '@/lib/pacing';
+import { resolvePlan } from '@/lib/plan';
 import PacingRing from '@/components/PacingRing';
 import InfoTip from '@/components/InfoTip';
 import AddPropertyForm from '@/components/AddPropertyForm';
@@ -77,15 +80,15 @@ function monthlyTargets(target: PortfolioEntry['target']): (number | null)[] {
 }
 
 export default function PortfolioDashboard({ children }: { children?: React.ReactNode }) {
+  const router = useRouter();
   const year = new Date().getFullYear();
   const monthIdx = new Date().getMonth();
   const today = new Date().getDate();
 
   const [data, setData] = useState<{ currency: string; entries: PortfolioEntry[] } | null>(null);
   const [period, setPeriod] = useState<Period>('ytd');
-  const [focused, setFocused] = useState<string | null>(null);
-  // Which way of letting is in view. The roll-up above the table narrows with
-  // it, because a total over both models answers a question nobody asked.
+  // Which way of letting the table lists. The roll-up above it is the whole
+  // portfolio whatever this is set to.
   const [onlyModel, setOnlyModel] = useState<PropertyModel | 'all'>('all');
   const [adding, setAdding] = useState(false);
 
@@ -125,17 +128,35 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       return s;
     }, 0);
     const hasGoal = targets.some(t => t != null) && grossTarget > 0;
-    const m = entry.target.priorMargins;
 
-    // The lower layers are the gross goal kept at last year's margins. Cash
-    // flow subtracts the mortgage at the window's own length rather than
-    // scaling it with revenue, because the payment does not move with takings.
+    // Each layer's plan for the whole year: the figure somebody set for it, or
+    // the gross goal kept at last year's margins where nobody did.
+    const annualPITI = entry.target.monthlyPITI * 12;
+    const annual = resolvePlan(
+      entry.target.plan ?? undefined,
+      entry.target.annualRevenue,
+      entry.target.priorMargins,
+      annualPITI,
+    );
+
+    // The window's share of the year, as the gross goal sees it — seasonally
+    // weighted, so a window of winter months is not held to a summer's worth
+    // of the plan. The other layers take the same share, except that cash flow
+    // subtracts the mortgage at the window's own length rather than scaling it
+    // with revenue: the payment does not move with takings.
+    const annualGrossTarget = targets.reduce<number>((s, t) => s + (t ?? 0), 0);
+    const share = hasGoal && annualGrossTarget > 0 ? grossTarget / annualGrossTarget : 0;
+    const scaled = (key: LayerKey) => {
+      const v = annual[key].value;
+      return hasGoal && v != null ? v * share : null;
+    };
+    const cashFlow = annual.netIncome.value;
     const layerTargets: Record<LayerKey, number | null> = {
       grossRevenue: hasGoal ? grossTarget : null,
-      netRevenue: hasGoal && m ? grossTarget * m.netRevenue : null,
-      operatingIncome: hasGoal && m ? grossTarget * m.operatingIncome : null,
-      netIncome: hasGoal && m
-        ? grossTarget * m.contribution - entry.target.monthlyPITI * elapsedMonths
+      netRevenue: scaled('netRevenue'),
+      operatingIncome: scaled('operatingIncome'),
+      netIncome: hasGoal && cashFlow != null
+        ? (cashFlow + annualPITI) * share - entry.target.monthlyPITI * elapsedMonths
         : null,
     };
 
@@ -170,22 +191,13 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    */
   const upcoming = useMemo(() => {
     const from = isoDate(new Date());
-    return (focused ? rows.filter(r => r.id === focused) : rows)
+    return rows
       .flatMap(r => r.milestones
         .filter(m => m.date >= from)
         .map(m => ({ ...m, propertyId: r.id, propertyName: r.name })))
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 6);
-  }, [rows, focused]);
-
-  /**
-   * What the upper section reports: every unit, or the one being isolated.
-   *
-   * Deliberately not the short-term/long-term filter. That scopes the detail
-   * below, and letting it reach up here is what made the top of the page echo
-   * the section under it.
-   */
-  const inView = focused ? rows.filter(r => r.id === focused) : rows;
+  }, [rows]);
 
   const totalsOf = (set: Row[]) => {
     const actual: Record<LayerKey, number> = { grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 };
@@ -215,7 +227,8 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * every unit, whatever the filter is set to.
    */
   const portfolio = useMemo(() => totalsOf(rows), [rows]);
-  const totals = useMemo(() => totalsOf(inView), [inView]);
+  /** The units the table lists: the whole portfolio, or one way of letting. */
+  const inView = useMemo(() => rowsForModel(rows, onlyModel), [rows, onlyModel]);
 
   // Worst cash flow first. An average hides the one unit losing money, and the
   // whole point of a portfolio view is that it cannot. Cash flow is the bottom
@@ -226,16 +239,6 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
     [inView],
   );
 
-  /** Make a property the one the whole app is showing, not just these tiles. */
-  async function openFully(propertyId: string) {
-    await fetch('/api/account', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ activePropertyId: propertyId }),
-    });
-    window.location.reload();
-  }
-
   if (!data) {
     return <div className="py-12 text-center text-sm text-slate-400">Loading…</div>;
   }
@@ -243,7 +246,6 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const live = rows.length;
   const models = new Set(rows.map(r => r.model));
   const mixed = models.size > 1;
-  const focusedRow = focused ? rows.find(r => r.id === focused) : null;
   const periodLabel = period === 'month' ? `${MONTHS_LONG[monthIdx]} ${year}`
     : period === 'ytd' ? `Jan – ${MONTHS_LONG[monthIdx].slice(0, 3)} ${year}`
     : `${year}`;
@@ -256,7 +258,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * is honest about what it is — a derived mark, not a figure anyone set — and
    * it is the only way to pace four layers from one goal.
    */
-  function layerPacing(key: LayerKey, from: ReturnType<typeof totalsOf> = totals) {
+  function layerPacing(key: LayerKey, from: ReturnType<typeof totalsOf> = portfolio) {
     const target = from.plan[key];
     const actual = from.actual[key];
     if (target == null) return { pct: null, target: null, status: pacingStatus(null) };
@@ -271,37 +273,24 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       <div className="flex flex-wrap items-start justify-between gap-3 mb-6">
         <div className="min-w-0">
           <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-            {focusedRow ? focusedRow.name : live > 1 ? 'Portfolio' : rows[0]?.name ?? 'Portfolio'}
+            {live > 1 ? 'Portfolio' : rows[0]?.name ?? 'Portfolio'}
           </h1>
           {/* With one unit the roll-up below is hidden, so there is no window
               for this to describe — the property's own dashboard carries its
               period filter. */}
           {live > 1 && (
             <p className="text-slate-500 text-sm mt-1">
-              {focusedRow
-                ? 'One property · '
-                : `${live} ${live === 1 ? 'property' : 'properties'} · `}
-              {periodLabel}
+              {live} properties · {periodLabel}
             </p>
           )}
         </div>
         <div className="flex items-center gap-1.5">
-          {!focused && (
-            <button
-              onClick={() => setAdding(true)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:border-emerald-300 hover:text-emerald-700 bg-white transition-colors"
-            >
-              <Plus className="w-3 h-3" /> Add property
-            </button>
-          )}
-          {focused && (
-            <button
-              onClick={() => setFocused(null)}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:border-slate-300"
-            >
-              <ArrowLeft className="w-3 h-3" /> All properties
-            </button>
-          )}
+          <button
+            onClick={() => setAdding(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:border-emerald-300 hover:text-emerald-700 bg-white transition-colors"
+          >
+            <Plus className="w-3 h-3" /> Add property
+          </button>
           {live > 1 && PERIODS.map(p => (
             <button
               key={p.id}
@@ -421,6 +410,33 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                 average will always hide it otherwise.
               </InfoTip>
             </span>
+            {/* Scopes the table, and nothing above it: the roll-up is the
+                portfolio whatever this is set to. Only where there is
+                something to choose between — with one way of letting, a
+                filter that can only be left alone is furniture. */}
+            {mixed && (
+              <div className="flex flex-wrap items-center gap-1 ml-auto">
+                {([
+                  { id: 'all' as const, label: 'All' },
+                  { id: 'str' as const, label: 'Short-term' },
+                  { id: 'ltr' as const, label: 'Long-term' },
+                ]).map(opt => (
+                  <button
+                    key={opt.id}
+                    onClick={() => setOnlyModel(opt.id)}
+                    aria-pressed={onlyModel === opt.id}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                      onlyModel === opt.id
+                        ? 'bg-slate-900 text-white'
+                        : 'border border-slate-200 text-slate-500 hover:border-slate-300'
+                    }`}
+                  >
+                    {opt.label}
+                    <span className="ml-1.5 opacity-60">{rowsForModel(rows, opt.id).length}</span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="overflow-x-auto">
@@ -442,10 +458,8 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                 {sorted.map(r => (
                   <tr
                     key={r.id}
-                    onClick={() => setFocused(r.id)}
-                    className={`border-b border-slate-50 cursor-pointer hover:bg-slate-50 ${
-                      focused === r.id ? 'bg-slate-50' : ''
-                    }`}
+                    onClick={() => router.push(`/properties/${r.id}`)}
+                    className="border-b border-slate-50 cursor-pointer hover:bg-slate-50"
                   >
                     <td className="px-5 py-3 font-medium text-slate-800">
                       <span className="flex items-center gap-2">
@@ -475,9 +489,15 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                     {/* A lease sells no nights, so there is no rate to show */}
                     <td className="px-3 py-3 text-right text-slate-600">{r.adr != null ? fmt(r.adr) : '—'}</td>
                     <td className="px-5 py-3 text-right">
-                      <span className="inline-flex items-center gap-1 text-[11px] text-slate-400 whitespace-nowrap">
-                        Isolate <ArrowRight className="w-3 h-3" />
-                      </span>
+                      {/* A real link, so the row can be opened in its own tab
+                          and reads as navigation to a screen reader */}
+                      <Link
+                        href={`/properties/${r.id}`}
+                        onClick={(e: React.MouseEvent) => e.stopPropagation()}
+                        className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-emerald-700 whitespace-nowrap"
+                      >
+                        Open <ArrowRight className="w-3 h-3" />
+                      </Link>
                     </td>
                   </tr>
                 ))}
@@ -487,58 +507,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         </div>
       )}
 
-      {/* The detail below belongs to the property the app is set to. While one
-          unit is isolated up top, showing another's charts underneath would put
-          two properties' books on one screen. */}
-      {focusedRow ? (
-        <div className="mt-6 bg-white border border-slate-200 rounded-xl shadow-sm px-5 py-6 text-center">
-          <p className="text-sm text-slate-500">
-            Showing {focusedRow.name}&rsquo;s headline figures only.
-          </p>
-          <button
-            onClick={() => openFully(focusedRow.id)}
-            className="mt-3 inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition-colors"
-          >
-            Open the full dashboard for {focusedRow.name} <ArrowRight className="w-3.5 h-3.5" />
-          </button>
-        </div>
-      ) : (
-        <>
-        {/* ── Short-term, long-term, or both ──
-            Sits with the section it scopes rather than at the top of the
-            page: the figures above are the portfolio whatever this is set to,
-            and this chooses which of it the detail below reports on. Only
-            where there is something to choose between — with one way of
-            letting, a filter that can only be left alone is furniture. */}
-        {mixed && !focused && (
-          <div className="flex flex-wrap items-center gap-1.5 mt-8 mb-3">
-            {([
-              { id: 'all' as const, label: 'All properties' },
-              { id: 'str' as const, label: 'Short-term' },
-              { id: 'ltr' as const, label: 'Long-term' },
-            ]).map(opt => (
-              <button
-                key={opt.id}
-                onClick={() => setOnlyModel(opt.id)}
-                aria-pressed={onlyModel === opt.id}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                  onlyModel === opt.id
-                    ? 'bg-slate-900 text-white'
-                    : 'border border-slate-200 text-slate-600 hover:border-slate-300 bg-white'
-                }`}
-              >
-                {opt.label}
-                <span className="ml-1.5 text-[10px] opacity-60">
-                  {rowsForModel(rows, opt.id).length}
-                </span>
-              </button>
-            ))}
-          </div>
-        )}
-
-        <div className="mt-6">{children}</div>
-        </>
-      )}
+      {/* With a single property there is no portfolio to speak of and no
+          table above, so its own dashboard is the page. With more than one,
+          the dashboard IS the portfolio and a unit is read on its own page. */}
+      {live === 1 && <div className="mt-6">{children}</div>}
     </div>
   );
 }
