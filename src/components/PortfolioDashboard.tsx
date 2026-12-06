@@ -182,14 +182,14 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const byModel = useMemo(() => rowsForModel(rows, onlyModel), [rows, onlyModel]);
   const inView = focused ? rows.filter(r => r.id === focused) : byModel;
 
-  const totals = useMemo(() => {
+  const totalsOf = (set: Row[]) => {
     const actual: Record<LayerKey, number> = { grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 };
     // A layer's plan is the sum of the plans of the units that have one. A unit
     // with no goal contributes its actual to the total but nothing to the plan,
     // which would otherwise read as a shortfall the size of that unit.
     const plan: Record<LayerKey, number | null> = { grossRevenue: null, netRevenue: null, operatingIncome: null, netIncome: null };
     let nights = 0;
-    for (const r of inView) {
+    for (const r of set) {
       nights += r.nights;
       for (const { key } of LAYERS) {
         actual[key] += r[key];
@@ -198,7 +198,19 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       }
     }
     return { actual, plan, nights };
-  }, [inView]);
+  };
+
+  /**
+   * The portfolio, and the slice of it in view.
+   *
+   * These used to be one figure. With the filter on a single type the top of
+   * the page reported that type, which is the same thing the section below it
+   * reports -- two rows of identical numbers over different period pickers,
+   * disagreeing only on their percentages. The top row is the portfolio now:
+   * every unit, whatever the filter is set to.
+   */
+  const portfolio = useMemo(() => totalsOf(rows), [rows]);
+  const totals = useMemo(() => totalsOf(inView), [inView]);
 
   // Worst first. An average hides the one unit losing money, and the whole
   // point of a portfolio view is that it cannot.
@@ -237,9 +249,9 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * is honest about what it is — a derived mark, not a figure anyone set — and
    * it is the only way to pace four layers from one goal.
    */
-  function layerPacing(key: LayerKey) {
-    const target = totals.plan[key];
-    const actual = totals.actual[key];
+  function layerPacing(key: LayerKey, from: ReturnType<typeof totalsOf> = totals) {
+    const target = from.plan[key];
+    const actual = from.actual[key];
     if (target == null) return { pct: null, variance: null, status: pacingStatus(null) };
     const variance = actual - target;
     const variancePct = target !== 0 ? (variance / Math.abs(target)) * 100 : null;
@@ -299,35 +311,6 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         </div>
       </div>
 
-      {/* ── Short-term, long-term, or both ──
-          Only where there is something to choose between: with one way of
-          letting, a filter that can only be left alone is furniture. */}
-      {mixed && !focused && (
-        <div className="flex flex-wrap items-center gap-1.5 mb-5">
-          {([
-            { id: 'all' as const, label: 'All properties' },
-            { id: 'str' as const, label: 'Short-term' },
-            { id: 'ltr' as const, label: 'Long-term' },
-          ]).map(opt => (
-            <button
-              key={opt.id}
-              onClick={() => setOnlyModel(opt.id)}
-              aria-pressed={onlyModel === opt.id}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                onlyModel === opt.id
-                  ? 'bg-slate-900 text-white'
-                  : 'border border-slate-200 text-slate-600 hover:border-slate-300 bg-white'
-              }`}
-            >
-              {opt.label}
-              <span className="ml-1.5 text-[10px] opacity-60">
-                {opt.id === 'all' ? rows.length : rows.filter(r => r.model === opt.id).length}
-              </span>
-            </button>
-          ))}
-        </div>
-      )}
-
       {/* A new unit becomes the one in view, so the whole app — its dashboard,
           its settings, its leases — is already pointed at it */}
       {adding && (
@@ -347,10 +330,14 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
           what the property's own Financial Performance tiles say below, over a
           second period filter of its own. */}
       {live > 1 && (
+      <>
+      <p className="text-[11px] uppercase tracking-wide text-slate-400 font-semibold mb-2">
+        Portfolio · all {live} properties
+      </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {LAYERS.map(layer => {
-          const { pct, variance, status } = layerPacing(layer.key);
-          const value = totals.actual[layer.key];
+          const { pct, variance, status } = layerPacing(layer.key, portfolio);
+          const value = portfolio.actual[layer.key];
           return (
             <div key={layer.key} className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 py-4">
               <p className="text-[11px] text-slate-400 uppercase tracking-wide font-semibold flex items-center gap-1">
@@ -378,6 +365,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
           );
         })}
       </div>
+      </>
       )}
 
       {/* ── What is coming on the tenancies ──
@@ -521,7 +509,41 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
           </button>
         </div>
       ) : (
+        <>
+        {/* ── Short-term, long-term, or both ──
+            Sits with the section it scopes rather than at the top of the
+            page: the figures above are the portfolio whatever this is set to,
+            and this chooses which of it the detail below reports on. Only
+            where there is something to choose between — with one way of
+            letting, a filter that can only be left alone is furniture. */}
+        {mixed && !focused && (
+          <div className="flex flex-wrap items-center gap-1.5 mb-5">
+            {([
+              { id: 'all' as const, label: 'All properties' },
+              { id: 'str' as const, label: 'Short-term' },
+              { id: 'ltr' as const, label: 'Long-term' },
+            ]).map(opt => (
+              <button
+                key={opt.id}
+                onClick={() => setOnlyModel(opt.id)}
+                aria-pressed={onlyModel === opt.id}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  onlyModel === opt.id
+                    ? 'bg-slate-900 text-white'
+                    : 'border border-slate-200 text-slate-600 hover:border-slate-300 bg-white'
+                }`}
+              >
+                {opt.label}
+                <span className="ml-1.5 text-[10px] opacity-60">
+                  {opt.id === 'all' ? rows.length : rows.filter(r => r.model === opt.id).length}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="mt-6">{children}</div>
+        </>
       )}
     </div>
   );
