@@ -8,17 +8,11 @@ import { pacingStatus, paceStatus, planShare } from '@/lib/pacing';
 import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
-import { addDays } from '@/lib/dateRange';
+import OccupancyCalendar from '@/components/OccupancyCalendar';
 import MonthStepper from '@/components/MonthStepper';
-import {
-  DayOccupancyChart, MonthProgressChart, DayDatum, ProgressPoint,
-} from '@/components/DayCharts';
+import { MonthProgressChart, ProgressPoint } from '@/components/DayCharts';
 import { YearVarianceChart, VarianceDatum, ChartMilestone } from '@/components/YearVarianceChart';
 import { effectiveEnd } from '@/lib/lease';
-import {
-  ComposedChart, Bar, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  Cell, ReferenceLine,
-} from 'recharts';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -435,62 +429,20 @@ export default function DashboardClient() {
   // which looks identical to a vacant night. So each night also carries its
   // occupancy, and the bar for a stay is drawn as one block spanning its nights
   // (see DayBar) over a shaded "booked" band.
-  const dailyChartData: DayDatum[] = (() => {
-    if (period !== 'month') return [];
-    const daysInMonth = new Date(year, viewMonthIdx + 1, 0).getDate();
-    const monthPrefix = `${year}-${String(viewMonthIdx + 1).padStart(2, '0')}-`;
-    const isLiveMonth = now.getFullYear() === year && now.getMonth() === viewMonthIdx;
+  /**
+   * Every stay the page holds, for the calendar to lay out.
+   *
+   * Last year's statement is in here too: a stay that checked in on 28
+   * December still occupies the first nights of January.
+   */
+  const calendarStays = [
+    ...(statement?.months.flatMap(m => m.bookings) ?? []),
+    ...(prevStatement?.months.flatMap(m => m.bookings) ?? []),
+  ].map(b => ({
+    checkIn: b.checkIn, nights: b.nights, income: b.income,
+    guestName: b.guestName, summary: b.summary, platform: b.platform,
+  }));
 
-    const days: DayDatum[] = Array.from({ length: daysInMonth }, (_, i) => ({
-      day: String(i + 1),
-      revenue: 0,
-      occupied: false,
-      rate: 0,
-      stayNight: 0,
-      stayNights: 0,
-      guest: '',
-      // Days still to come are greyed so an empty bar reads as "not yet"
-      // rather than "earned nothing"
-      isFuture: isLiveMonth && i + 1 > now.getDate(),
-    }));
-
-    // Every booking, not just this month's: a stay that checked in last month can
-    // still occupy the first nights of this one. Last year's statement is in
-    // here too, because for January that previous month is December of the year
-    // before, and leaving it out drew the new year opening on an empty house.
-    const everyBooking = [
-      ...(statement?.months.flatMap(m => m.bookings) ?? []),
-      ...(prevStatement?.months.flatMap(m => m.bookings) ?? []),
-    ];
-    for (const b of everyBooking) {
-      const nights = Math.max(1, b.nights || 0);
-      const guest = b.guestName?.trim() || b.summary || '';
-      // What the night sold for. The stay's gross spread evenly over its nights —
-      // the same basis as the ADR figures elsewhere on the page.
-      const nightlyRate = b.income / nights;
-
-      for (let n = 0; n < nights; n++) {
-        const night = addDays(b.checkIn, n);
-        if (!night.startsWith(monthPrefix)) continue;
-        // Slice the day out of YYYY-MM-DD rather than parsing — Date would shift it
-        const day = days[Number(night.slice(8, 10)) - 1];
-        if (!day) continue;
-        day.occupied = true;
-        day.rate = nightlyRate;
-        day.stayNight = n + 1;
-        day.stayNights = nights;
-        day.guest = guest;
-      }
-
-      if (!b.checkIn.startsWith(monthPrefix)) continue;
-      const checkInDay = Number(b.checkIn.slice(8, 10));
-      const day = days[checkInDay - 1];
-      if (!day) continue;
-      day.revenue += b.income;
-    }
-
-    return days;
-  })();
 
   // Net income forecast uses a contribution-margin ratio so fixed PITI is handled correctly.
   // CM ratio = (net + PITI) / gross → isolates variable cost rate from fixed costs.
@@ -789,13 +741,6 @@ export default function DashboardClient() {
     ];
   });
 
-  const occChartData = statement?.months.map((m, i) => ({
-    name: MONTHS[i],
-    Occupancy: i <= currentMonthIdx ? parseFloat(m.occupancyRate.toFixed(1)) : null,
-    // Confirmed future bookings expressed as occupancy — all remaining months shown, 0% if nothing booked yet
-    ProjectedOccupancy: i > currentMonthIdx ? parseFloat(m.occupancyRate.toFixed(1)) : null,
-    ADR: i <= currentMonthIdx && m.totalNights > 0 ? Math.round(m.grossRevenue / m.totalNights) : null,
-  })) ?? [];
 
   const hasData = ytdGross > 0;
 
@@ -1358,70 +1303,24 @@ export default function DashboardClient() {
               </span>
             )}
           </div>
-          {period === 'month' ? (
-          <DayOccupancyChart
-            data={dailyChartData}
-            monthLabel={MONTHS_LONG[viewMonthIdx]}
-            fmt={fmt}
-            adrTarget={displayAdrTarget}
-          />
-          ) : (
-          <ResponsiveContainer width="100%" height={280}>
-            <ComposedChart data={occChartData} barCategoryGap="35%">
-              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-              <XAxis dataKey="name" tick={{ fontSize: 12, fill: '#94a3b8' }} />
-              <YAxis yAxisId="occ" domain={[0, 100]} tick={{ fontSize: 12 }} tickFormatter={v => `${v}%`} />
-              <YAxis yAxisId="adr" orientation="right" tick={{ fontSize: 12 }} tickFormatter={v => `$${v}`} width={55} />
-              <Tooltip
-                formatter={(value, name) =>
-                  name === 'ADR' ? [`$${value}`, 'ADR / night']
-                  : name === 'ProjectedOccupancy' ? [`${value}%`, 'Occupancy (booked)']
-                  : [`${value}%`, 'Occupancy']
-                }
-                contentStyle={{ fontSize: 13, borderRadius: 8, border: '1px solid #e2e8f0' }}
+          {/* One calendar per month in the window. A month on its own gets
+              the full grid with each night's rate on it; a longer window gets
+              the same grid shrunk, which still reads, because what is being
+              read is the pattern of sold and open nights rather than a value. */}
+          <div className={periodMonths.length > 1
+            ? 'grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-x-4 gap-y-5'
+            : 'max-w-md'}>
+            {periodMonths.map(({ year: y, mi }) => (
+              <OccupancyCalendar
+                key={`${y}-${mi}`}
+                month={`${y}-${String(mi + 1).padStart(2, '0')}`}
+                stays={calendarStays}
+                today={todayStr}
+                compact={periodMonths.length > 1}
+                fmt={fmt}
               />
-              {targetOcc != null && (
-                <ReferenceLine
-                  yAxisId="occ"
-                  y={targetOcc}
-                  stroke="#475569"
-                  strokeWidth={2}
-                  strokeDasharray="6 3"
-                  label={{ value: `${targetOcc.toFixed(1)}% baseline`, position: 'insideTopRight', fontSize: 11, fill: '#475569' }}
-                />
-              )}
-              <Bar yAxisId="occ" dataKey="Occupancy" radius={[4, 4, 0, 0]}>
-                {occChartData.map((entry, i) => {
-                  let fill = '#e2e8f0';
-                  if (entry.Occupancy != null) {
-                    if (targetOcc == null || entry.Occupancy >= targetOcc) {
-                      fill = '#10b981';
-                    } else {
-                      const miss = targetOcc - entry.Occupancy;
-                      fill = miss <= 25 ? '#f59e0b' : '#f43f5e';
-                    }
-                  }
-                  return <Cell key={i} fill={fill} />;
-                })}
-              </Bar>
-              <Bar yAxisId="occ" dataKey="ProjectedOccupancy" radius={[4, 4, 0, 0]} opacity={0.35}>
-                {occChartData.map((entry, i) => {
-                  let fill = '#94a3b8';
-                  if (entry.ProjectedOccupancy != null) {
-                    if (targetOcc == null || entry.ProjectedOccupancy >= targetOcc) {
-                      fill = '#10b981';
-                    } else {
-                      const miss = targetOcc - entry.ProjectedOccupancy;
-                      fill = miss <= 25 ? '#f59e0b' : '#f43f5e';
-                    }
-                  }
-                  return <Cell key={i} fill={fill} />;
-                })}
-              </Bar>
-              <Line yAxisId="adr" dataKey="ADR" type="monotone" stroke="#6366f1" strokeWidth={2} dot={{ r: 3, fill: '#6366f1' }} activeDot={{ r: 5 }} connectNulls={false} />
-            </ComposedChart>
-          </ResponsiveContainer>
-          )}
+            ))}
+          </div>
         </div>
       )}
         </div>
