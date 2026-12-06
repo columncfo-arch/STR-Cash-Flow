@@ -30,8 +30,23 @@ export async function GET() {
 export async function PUT(req: Request) {
   try {
     const { userId, account, scope } = await requireScope(req);
-    const body: Settings = await req.json();
-    await saveSettings(scope, body);
+    const body: Partial<Settings> = await req.json();
+
+    // Merged over what is stored, not written in its place.
+    //
+    // Every page that saves settings sends its own snapshot of the whole
+    // object, taken when that page loaded. Replacing wholesale means the
+    // oldest snapshot open wins: set an annual target on the dashboard, then
+    // save anything at all on a Settings page that loaded before it, and the
+    // target is gone -- not overwritten with something wrong, but absent from
+    // the payload and so erased. Nothing warns, because a save that drops a
+    // field it never knew about looks exactly like a save.
+    //
+    // Shallow is enough and is what the callers expect: a page clearing one
+    // year from forecastOverrides sends the whole map without it, and that map
+    // replaces the stored one as a unit.
+    const current = await loadSettings(scope);
+    await saveSettings(scope, { ...current, ...body });
 
     // Carry a rename, and the currency, back to where they are authoritative
     const name = body.propertyName?.trim();
