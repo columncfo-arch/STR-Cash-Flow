@@ -276,13 +276,21 @@ export async function GET(req: Request) {
     // Five years is what an owner can hold assumptions for with a straight
     // face; ten is offered because a paydown curve says little over five.
     const horizon = Math.min(10, Math.max(1, parseInt(searchParams.get('horizon') ?? '5') || 5));
-    const wantsPortfolio = searchParams.get('property') === 'all';
+    const want = searchParams.get('property');
+    const wantsPortfolio = want === 'all';
     const currentYear = new Date().getFullYear();
 
     const properties = allScopes(userId, account);
     if (!wantsPortfolio || properties.length < 2) {
-      const one = await forecastFor(scope, horizon);
-      return NextResponse.json({ ...one, horizon, properties: properties.map(p => p.property) });
+      // A named unit if one was asked for, otherwise whichever is in view.
+      // Without this the page could only ever forecast the unit the switcher
+      // happened to be on, so a second property was unreachable from here.
+      const chosen = properties.find(p => p.property.id === want)?.scope ?? scope;
+      const one = await forecastFor(chosen, horizon);
+      return NextResponse.json({
+        ...one, horizon, propertyId: chosen.propertyId,
+        properties: properties.map(p => p.property),
+      });
     }
 
     const built = await Promise.all(properties.map(p => forecastFor(p.scope, horizon)));
@@ -293,6 +301,7 @@ export async function GET(req: Request) {
       settings: built[0].settings,
       basis: mergeBasis(built.map(b => b.basis), horizon),
       horizon,
+      propertyId: 'all',
       properties: properties.map(p => p.property),
     });
   } catch (e) {

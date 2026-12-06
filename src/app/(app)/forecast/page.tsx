@@ -71,7 +71,9 @@ export default function ForecastPage() {
   // ten is there because a paydown curve says little over five.
   const [horizon, setHorizon] = useState<5 | 10>(5);
   // 'all' adds every unit together; otherwise the forecast is the one in view.
-  const [propertyView, setPropertyView] = useState<'one' | 'all'>('one');
+  // A property id, or 'all'. Empty until the first load says which unit the
+  // switcher is on, so the page can open on that one and still offer the rest.
+  const [propertyView, setPropertyView] = useState<string>('');
   const [properties, setProperties] = useState<{ id: string; name: string }[]>([]);
   const [basis, setBasis] = useState<ForecastBasis | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -102,7 +104,7 @@ export default function ForecastPage() {
 
   async function load() {
     const [fr, sr] = await Promise.all([
-      fetch(`/api/forecast?horizon=${horizon}${propertyView === 'all' ? '&property=all' : ''}`),
+      fetch(`/api/forecast?horizon=${horizon}${propertyView ? `&property=${encodeURIComponent(propertyView)}` : ''}`),
       fetch('/api/settings'),
     ]);
     const fd = await fr.json();
@@ -110,6 +112,7 @@ export default function ForecastPage() {
     setRows(fd.rows ?? []);
     setBasis(fd.basis ?? null);
     setProperties(fd.properties ?? []);
+    if (!propertyView && fd.propertyId) setPropertyView(fd.propertyId);
     setSettings(sd);
     setConfigDraft(sd);
   }
@@ -413,9 +416,12 @@ export default function ForecastPage() {
         {/* Only where there is more than one unit to add up */}
         {properties.length > 1 && (
           <div className="flex items-center gap-1.5">
+            {/* Every unit by name, not just the one the switcher is on: the
+                page is about comparing them, and a second property used to be
+                reachable only by leaving it. */}
             {([
-              { id: 'one' as const, label: settings?.propertyName || 'This property' },
-              { id: 'all' as const, label: 'All properties' },
+              ...properties.map(p => ({ id: p.id, label: p.name || 'Property' })),
+              { id: 'all', label: 'All properties' },
             ]).map(opt => (
               <button
                 key={opt.id}
