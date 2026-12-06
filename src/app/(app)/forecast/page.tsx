@@ -547,6 +547,24 @@ export default function ForecastPage() {
             <h3 className="text-xs font-medium text-slate-600 mb-3">Initial Investment</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
               <div>
+                <label className="text-xs text-slate-500 block mb-1">Owned from (month)</label>
+                <input
+                  type="month"
+                  value={configDraft.ownedFrom ?? ''}
+                  onChange={e => setConfigDraft(d => ({
+                    ...d, ownedFrom: e.target.value || undefined,
+                  }))}
+                  onBlur={saveConfig}
+                  className="w-full text-sm border border-slate-200 rounded-lg px-3 py-1.5"
+                />
+                <p className="text-xs text-slate-400 mt-1">
+                  The first month the mortgage was owed. Before it, no PITI is charged —
+                  a unit bought part-way through a year otherwise carries payments it never
+                  made, and the whole of that lands on cash flow. Leave empty if you have
+                  owned it throughout.
+                </p>
+              </div>
+              <div>
                 <label className="text-xs text-slate-500 block mb-1">Total Capital Deployed ($)</label>
                 <div className="flex items-center gap-2">
                   <span className="text-sm text-slate-400">$</span>

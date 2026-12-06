@@ -16,6 +16,7 @@ import { leaseTotalsForMonth } from '@/lib/lease';
 import type { PitiSplit } from '@/lib/mortgage';
 import { occurrencesIn } from '@/lib/recurrence';
 import { splitPiti } from '@/lib/mortgage';
+import { ownsMonth, pitiMonthsIn } from '@/lib/ownership';
 import { getDaysInMonth } from 'date-fns';
 
 const PLATFORMS: Platform[] = ['airbnb', 'booking', 'vrbo', 'direct', 'other'];
@@ -123,6 +124,7 @@ function buildMonthly(
   pitiSplit?: PitiSplit,
   leases: Lease[] = [],
   leaseCharges: LeaseCharge[] = [],
+  ownership: { ownedFrom?: string; ownedUntil?: string } = {},
 ): MonthlyStatement {
   // Use string prefix to avoid timezone shifts from Date parsing
   const prefix = `${year}-${String(month).padStart(2, '0')}`;
@@ -145,7 +147,14 @@ function buildMonthly(
   }
 
   const { revenue: leaseRevenue, leasedDays } = leaseTotalsForMonth(leases, leaseCharges, prefix);
-  const pnl = buildPnL(monthBookings, monthExpenses, monthlyPITI, 1, cleaningCostPerBooking, pitiSplit, leaseRevenue);
+  const owned = ownsMonth(ownership, prefix);
+  // No mortgage in a month the property was not owned. Without this a unit
+  // bought part-way through a year carried payments it never made, which lands
+  // squarely on cash flow.
+  const pnl = buildPnL(
+    monthBookings, monthExpenses, monthlyPITI, owned ? 1 : 0,
+    cleaningCostPerBooking, pitiSplit, leaseRevenue,
+  );
 
   // Occupancy is a fact about the calendar, not about revenue, so it counts the
   // nights OF THIS MONTH someone slept in -- not the nights of the stays that
@@ -189,7 +198,7 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
   for (let m = 1; m <= 12; m++) {
     months.push(buildMonthly(
       year, m, allBookings, allExpenses, settings.monthlyPITI, cleaningCostPerBooking, pitiSplit,
-      allLeases, allLeaseCharges,
+      allLeases, allLeaseCharges, settings,
     ));
   }
 
@@ -218,7 +227,10 @@ export async function buildAnnualStatement(scope: Scope, year: number): Promise<
   }
 
   const now = new Date();
-  const pitiMonths = year < now.getFullYear() ? 12 : Math.min(now.getMonth() + 1, 12);
+  // Months of the year that have happened, narrowed to the ones the property
+  // was actually owned for.
+  const elapsed = year < now.getFullYear() ? 12 : Math.min(now.getMonth() + 1, 12);
+  const pitiMonths = pitiMonthsIn(settings, year, elapsed);
   const annualPnL = buildPnL(
     yearBookings, yearExpenses, settings.monthlyPITI, pitiMonths, cleaningCostPerBooking, pitiSplit,
     leaseRevenue,

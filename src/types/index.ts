@@ -199,6 +199,11 @@ export interface Settings {
   currency: string;
   propertyName: string;
   monthlyPITI: number;
+  /** `YYYY-MM`: the first month the mortgage was owed. Absent ⇒ always owned,
+   *  which is how every property behaved before this existed. */
+  ownedFrom?: string;
+  /** `YYYY-MM`: the last, where the property has been sold. */
+  ownedUntil?: string;
   cleaningFeePerBooking: number;
   forecastGrowthPct: number;                      // default YoY growth if no year-specific rate set
   forecastGrowthByYear: Record<string, number>;    // year string → growth %, e.g. {"2026": 4, "2027": 3}

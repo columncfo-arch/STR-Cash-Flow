@@ -4,6 +4,7 @@ import {
   allScopes, loadBookings, loadExpenses, loadLeaseCharges, loadLeases, loadSettings, type Scope,
 } from '@/lib/storage';
 import { leaseTotalsForMonth } from '@/lib/lease';
+import { ownedMonthsIn } from '@/lib/ownership';
 import type { Lease, LeaseCharge } from '@/types';
 import { requireScope, unauthorized } from '@/lib/auth';
 import { ForecastYear, Expense } from '@/types';
@@ -249,7 +250,10 @@ async function forecastFor(scope: Scope, horizon: number) {
       }
 
       const isManualPiti = override.piti !== undefined;
-      const piti = override.piti ?? settings.monthlyPITI * 12;
+      // Only the months the property was owned for. A unit bought part-way
+      // through a year owes part of a year's mortgage, and a forecast built on
+      // twelve months of it starts every projection from a loss.
+      const piti = override.piti ?? settings.monthlyPITI * ownedMonthsIn(settings, yr);
       const netIncome = grossRevenue - platformFees - operatingExpenses - piti;
 
       rows.push({
