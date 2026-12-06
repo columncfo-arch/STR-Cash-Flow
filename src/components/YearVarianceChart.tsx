@@ -61,7 +61,9 @@ function VarianceTooltip({
 
   return (
     <div className="bg-white border border-slate-200 rounded-lg shadow-lg p-3 text-sm min-w-[200px]">
-      <p className="font-semibold text-slate-800 mb-2">{d.name}{d.isCurrent ? ' · so far' : ''}</p>
+      {/* "Booked", not "so far": these months carry everything sold for them,
+          including stays that have not happened yet. */}
+      <p className="font-semibold text-slate-800 mb-2">{d.name}{d.isForecast ? ' · booked' : ''}</p>
       {d.variance == null ? (
         <p className="text-slate-500">{pendingNote}</p>
       ) : (

@@ -42,7 +42,6 @@ const METRICS = [
     // the share of its plan that should have landed by now. The layers below
     // cannot: a month's operating expenses and mortgage payment land whole
     // while its revenue is still arriving, so they are judged on closed months.
-    prorates: true,
     breakeven: false,
   },
   {
@@ -50,7 +49,6 @@ const METRICS = [
     label: 'Net Revenue',
     color: '#0ea5e9',
     tip: 'Gross revenue after platform fees, platform-remitted tax and guest refunds.',
-    prorates: true,
     breakeven: false,
   },
   {
@@ -58,7 +56,6 @@ const METRICS = [
     label: 'Net Operating Income',
     color: '#8b5cf6',
     tip: 'Net revenue less operating expenses, before the mortgage — what the property earns as a business.',
-    prorates: false,
     breakeven: true,
   },
   {
@@ -66,7 +63,6 @@ const METRICS = [
     label: 'Cash Flow',
     color: '#6366f1',
     tip: 'What is left after every cost including the whole mortgage payment. Net income is higher by the principal repaid, which builds equity rather than being spent.',
-    prorates: false,
     breakeven: true,
   },
 ] as const;
@@ -425,8 +421,6 @@ export default function DashboardClient() {
   const annualForecast = hasTarget
     ? (manualTarget ?? monthlyForecasts.reduce<number>((s, v) => s + (v ?? 0), 0))
     : null;
-  // Days of the current month gone, for prorating a month's plan to today
-  const daysElapsed = now.getDate();
 
   // Day-by-day view of the selected month, shown in place of the year charts when
   // the period is This Month. Both the revenue chart and the occupancy chart read
@@ -602,30 +596,12 @@ export default function DashboardClient() {
 
   const periodGrossActual = periodTotals.grossRevenue.actual;
 
-  // Where a layer's plan should stand by today, rather than where it ends.
-  // Months already closed count in full, the month in progress counts the share
-  // of it that has elapsed, and months still ahead count nothing. Earning 60% of
-  // a month's plan reads differently on the 17th than on the 28th, and that
-  // difference is the only thing the tiles cannot show.
-  const planToDate = (key: MetricKey) => periodMonths.reduce((sum, m) => {
-    const plan = monthPlan(key, m);
-    const isPast = m.year < year || m.mi < currentMonthIdx;
-    const isCurrent = m.year === year && m.mi === currentMonthIdx;
-    if (isPast) return sum + plan;
-    if (isCurrent) return sum + plan * (now.getDate() / daysInCurMonth);
-    return sum;
-  }, 0);
 
   // A period that has not finished is the only one where pace differs from the
   // final result; once it closes, pace is the result.
 
   const selectedMetric = METRICS.find(mt => mt.key === metric) ?? METRICS[0];
 
-  const closedMonths = periodMonths.filter(m => m.year < year || m.mi < currentMonthIdx);
-  // Revenue lands in lumps on check-in days, so in the first days of a period a
-  // single stay that has not arrived yet swings pace to −100%. Withhold the
-  // verdict until enough of the period has run for it to mean something.
-  const PACE_MIN_ELAPSED_PCT = 10;
 
   /**
    * The fair comparison for a layer over the window, or null while there is
@@ -639,34 +615,21 @@ export default function DashboardClient() {
    * The day-by-day chart is what reports the month in progress for those.
    */
   /**
-   * A revenue layer for the month in progress, counting only stays that have
-   * arrived — the same reading the month-by-month chart draws.
+   * How a layer stands against its plan for the window.
+   *
+   * One basis, the same the tiles and the bars use: everything on the books for
+   * the window against the whole of the window's plan. There used to be a
+   * second, to-date basis here -- the plan scaled to the day and the actual
+   * counting only guests who had arrived -- which existed because a month in
+   * progress looks short against a whole month's plan. It does not, when its
+   * revenue is read off the books: a December with every night sold holds all
+   * of its revenue on the sixth. The two bases disagreed by whatever the month
+   * in progress had booked but not yet hosted, which is how a tile reading
+   * ahead sat above a chart reading behind.
    */
-  const curToDate = (key: MetricKey) => curActualBookings.reduce((s, b) => s + (key === 'grossRevenue'
-    ? b.income
-    : b.income - (b.platformFee ?? 0) - (b.fastPayFee ?? 0)
-      - (b.taxRemitted ?? 0) - (b.taxWithheld ?? 0)), 0);
-
   const fairPace = (key: MetricKey) => {
-    const prorates = METRICS.find(mt => mt.key === key)?.prorates ?? false;
-    const plan = prorates
-      ? planToDate(key)
-      : closedMonths.reduce((s, m) => s + monthPlan(key, m), 0);
-    // Built month for month the way the plan above is, so the two sides cover
-    // the same ground. Taking the window's whole actual instead put revenue
-    // from months the plan deliberately counts as nothing into the numerator:
-    // a window running to December read as ahead of a plan that stopped at
-    // today, however the year was really going.
-    const actual = prorates
-      ? periodMonths.reduce((s, m) => {
-        if (m.year < year || m.mi < currentMonthIdx) return s + (monthStmt(m)?.[key] ?? 0);
-        if (m.year === year && m.mi === currentMonthIdx) return s + curToDate(key);
-        return s;
-      }, 0)
-      : closedMonths.reduce((s, m) => s + (monthStmt(m)?.[key] ?? 0), 0);
-    const wholePlan = periodTotals[key].plan;
-    const elapsedPct = wholePlan !== 0 ? Math.min(100, (plan / wholePlan) * 100) : 0;
-    if (plan === 0 || elapsedPct < PACE_MIN_ELAPSED_PCT) return null;
+    const { actual, plan } = periodTotals[key];
+    if (plan === 0) return null;
     return { plan, actual, pct: ((actual - plan) / Math.abs(plan)) * 100 };
   };
 
@@ -788,28 +751,20 @@ export default function DashboardClient() {
    * drawn grey: that gap is revenue left to sell, not revenue missed.
    */
   const varianceData: VarianceDatum[] = statement?.months.map((m, i) => {
-    const isCurrent = i === currentMonthIdx;
     const plan = monthlyPlans[metric][i];
-    const prorated = selectedMetric.prorates && isCurrent && plan != null
-      ? Math.round(plan * daysElapsed / daysInCurMonth)
-      : plan;
-    const actual = selectedMetric.prorates && isCurrent
-      ? curActualBookings.reduce((s, b) => s + (metric === 'grossRevenue'
-        ? b.income
-        : b.income - (b.platformFee ?? 0) - (b.fastPayFee ?? 0)
-          - (b.taxRemitted ?? 0) - (b.taxWithheld ?? 0)), 0)
-      : m[metric];
-    const comparable = selectedMetric.prorates
-      ? prorated != null && prorated > 0
-      : i < currentMonthIdx && plan != null;
+    const actual = m[metric];
     return {
       name: MONTHS[i],
-      variance: comparable ? actual - (prorated ?? 0) : null,
+      variance: plan == null ? null : actual - plan,
       actual,
-      actualLine: comparable ? actual : null,
-      target: prorated ?? null,
-      isCurrent,
-      isForecast: i > currentMonthIdx,
+      actualLine: plan == null ? null : actual,
+      target: plan ?? null,
+      isCurrent: i === currentMonthIdx,
+      // Grey from the month in progress onward. Those months are still
+      // selling, so the gap below the line is revenue left to sell rather
+      // than revenue missed — which is how the months past today were already
+      // drawn, and now how the one in progress is too.
+      isForecast: i >= currentMonthIdx,
     };
   }) ?? [];
 
@@ -1141,9 +1096,7 @@ export default function DashboardClient() {
                   ? selectedMetric.breakeven
                     ? 'The month opens at the costs it has already committed — the shaded block, divided at each cost — and climbs as stays check in, so crossing zero is the day it paid for itself. The bar below names each cost; hover any day for the revenue in by then.'
                     : 'Adding up through the month, dashed where it is booked but not yet earned. The flat line is the plan. Hover any day for the gross revenue in by then and what had been taken out of it.'
-                  : selectedMetric.prorates
-                    ? 'Each bar is how far a month landed above or below its plan, grey where the month is still ahead and the gap is left to sell. The faint line is the level itself. Click a month to drill into its P&L.'
-                    : 'Each bar is how far a month landed above or below its plan. The month in progress has no bar — its costs land before its revenue does. The faint line is the level itself. Click a month to drill into its P&L.'}
+                  : 'Each bar is how far a month stands above or below its plan, on everything booked for it. Grey from this month on, where the gap is revenue left to sell rather than revenue missed. The faint line is the level itself. Click a month to drill into its P&L.'}
               </InfoTip>
             </p>
           </div>
@@ -1169,7 +1122,7 @@ export default function DashboardClient() {
                 selectedIndex={selectedMonth}
                 onSelect={handleChartClick}
                 actualLabel={selectedMetric.label}
-                pendingNote={selectedMetric.prorates ? 'Not reached yet' : 'Not closed out yet'}
+                pendingNote="No plan for this month"
                 milestones={chartMilestones}
               />
               {chartMilestones.length > 0 && (
