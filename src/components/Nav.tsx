@@ -4,7 +4,7 @@ import { usePathname } from 'next/navigation';
 import { useState } from 'react';
 import { UserButton } from '@clerk/nextjs';
 import PropertySwitcher from './PropertySwitcher';
-import { BarChart3, CalendarDays, BookOpen, KeyRound, Settings, Home, Receipt, TrendingUp, Target, Users, Zap, Wifi, Menu, X } from 'lucide-react';
+import { BarChart3, CalendarDays, BookOpen, KeyRound, Settings, Home, Receipt, TrendingUp, Target, Users, Zap, Wifi, Menu, X, ChevronDown } from 'lucide-react';
 
 type SubLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }> };
 type NavLink = { href: string; label: string; icon: React.ComponentType<{ className?: string }>; children?: SubLink[] };
@@ -39,6 +39,14 @@ const links: NavLink[] = [
 export default function Nav() {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  /**
+   * Which groups the reader has shut.
+   *
+   * Collapsed by exception rather than expanded by exception: a group opens by
+   * default, and one holding the current page stays open whatever is stored,
+   * so following a link can never hide the thing it just went to.
+   */
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
   const navContent = (
     <>
@@ -56,12 +64,16 @@ export default function Nav() {
         {links.map(({ href, label, icon: Icon, children }) => {
           const active = pathname === href;
           const inGroup = children?.some(c => pathname === c.href) ?? false;
+          // A group holding the current page stays open whatever is stored.
+          const showChildren = inGroup || !collapsed[href];
           return (
-            <li key={href}>
+            <li key={href} className="relative">
               <Link
                 href={href}
                 onClick={() => setOpen(false)}
                 className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm transition-colors ${
+                  children ? 'pr-9' : ''
+                } ${
                   active
                     ? 'bg-emerald-600 text-white'
                     : inGroup
@@ -73,6 +85,19 @@ export default function Nav() {
                 {label}
               </Link>
               {children && (
+                <button
+                  type="button"
+                  onClick={() => setCollapsed(c => ({ ...c, [href]: !c[href] }))}
+                  aria-expanded={showChildren}
+                  aria-label={`${showChildren ? 'Collapse' : 'Expand'} ${label}`}
+                  className="absolute right-1 top-1.5 p-1.5 rounded-md text-slate-500 hover:text-white hover:bg-slate-700 transition-colors"
+                >
+                  <ChevronDown
+                    className={`w-3.5 h-3.5 transition-transform ${showChildren ? '' : '-rotate-90'}`}
+                  />
+                </button>
+              )}
+              {showChildren && children && (
                 <ul className="mt-1 ml-3 pl-3 border-l border-slate-700 space-y-0.5">
                   {children.map(({ href: ch, label: cl, icon: CI }) => {
                     const childActive = pathname === ch;
