@@ -171,16 +171,22 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    */
   const upcoming = useMemo(() => {
     const from = isoDate(new Date());
-    return (focused ? rows.filter(r => r.id === focused) : rowsForModel(rows, onlyModel))
+    return (focused ? rows.filter(r => r.id === focused) : rows)
       .flatMap(r => r.milestones
         .filter(m => m.date >= from)
         .map(m => ({ ...m, propertyId: r.id, propertyName: r.name })))
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 6);
-  }, [rows, onlyModel, focused]);
+  }, [rows, focused]);
 
-  const byModel = useMemo(() => rowsForModel(rows, onlyModel), [rows, onlyModel]);
-  const inView = focused ? rows.filter(r => r.id === focused) : byModel;
+  /**
+   * What the upper section reports: every unit, or the one being isolated.
+   *
+   * Deliberately not the short-term/long-term filter. That scopes the detail
+   * below, and letting it reach up here is what made the top of the page echo
+   * the section under it.
+   */
+  const inView = focused ? rows.filter(r => r.id === focused) : rows;
 
   const totalsOf = (set: Row[]) => {
     const actual: Record<LayerKey, number> = { grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 };
@@ -215,8 +221,8 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   // Worst first. An average hides the one unit losing money, and the whole
   // point of a portfolio view is that it cannot.
   const sorted = useMemo(
-    () => [...byModel].sort((a, b) => a[sortBy] - b[sortBy]),
-    [byModel, sortBy],
+    () => [...inView].sort((a, b) => a[sortBy] - b[sortBy]),
+    [inView, sortBy],
   );
 
   /** Make a property the one the whole app is showing, not just these tiles. */
@@ -273,7 +279,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
             <p className="text-slate-500 text-sm mt-1">
               {focusedRow
                 ? 'One property · '
-                : `${byModel.length}${byModel.length === live ? '' : ` of ${live}`} ${byModel.length === 1 ? 'property' : 'properties'} · `}
+                : `${live} ${live === 1 ? 'property' : 'properties'} · `}
               {periodLabel}
             </p>
           )}
@@ -517,7 +523,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
             where there is something to choose between — with one way of
             letting, a filter that can only be left alone is furniture. */}
         {mixed && !focused && (
-          <div className="flex flex-wrap items-center gap-1.5 mb-5">
+          <div className="flex flex-wrap items-center gap-1.5 mt-8 mb-3">
             {([
               { id: 'all' as const, label: 'All properties' },
               { id: 'str' as const, label: 'Short-term' },
