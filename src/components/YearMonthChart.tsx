@@ -3,6 +3,7 @@ import {
   ComposedChart, Bar, Line, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
   ReferenceDot,
 } from 'recharts';
+import { pacingStatus } from '@/lib/pacing';
 
 /**
  * A lease date, plotted against the month it falls in.
@@ -30,6 +31,18 @@ export type MonthDatum = {
   /** A month still ahead: `actual` is what is booked, not what was earned. */
   isForecast?: boolean;
 };
+
+/**
+ * Is this month behind its plan by enough to say so?
+ *
+ * The same band the status tiles are read against, so a bar and the tile above
+ * it cannot call the same month different things.
+ */
+function missedPlan(d: MonthDatum): boolean {
+  if (d.target == null || d.target === 0) return false;
+  const variancePct = ((d.actual - d.target) / Math.abs(d.target)) * 100;
+  return pacingStatus(variancePct).label === 'Behind';
+}
 
 /** Money ticks: whole dollars while small, thousands above, sign in front. */
 const moneyTick = (v: number) => {
@@ -157,10 +170,15 @@ export function YearMonthChart({
             <Cell
               key={i}
               // Grey for months still ahead: a bar under the line there is
-              // revenue left to sell, not revenue missed
+              // revenue left to sell, not revenue missed.
+              //
+              // Red is for missing the plan, not for being a hair under it.
+              // The same 5% band the status tiles use decides, so a month
+              // $20 short of $3,000 is not painted the same colour as one
+              // that earned nothing.
               fill={d.isForecast ? '#e2e8f0'
                 : d.target == null ? '#94a3b8'
-                : d.actual >= d.target ? '#10b981' : '#f43f5e'}
+                : missedPlan(d) ? '#f43f5e' : '#10b981'}
               opacity={selectedIndex === null || selectedIndex === i ? 1 : 0.25}
             />
           ))}

@@ -14,6 +14,7 @@ import MonthStepper from '@/components/MonthStepper';
 import { MonthProgressChart, ProgressPoint } from '@/components/DayCharts';
 import { YearMonthChart, MonthDatum, ChartMilestone } from '@/components/YearMonthChart';
 import { effectiveEnd } from '@/lib/lease';
+import { daysBetween } from '@/lib/pickup';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -462,6 +463,28 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     checkIn: b.checkIn, nights: b.nights, income: b.income,
     guestName: b.guestName, summary: b.summary, platform: b.platform,
   }));
+
+  /**
+   * A tenancy is an occupied night too.
+   *
+   * Without this a leased unit read as empty all year: every night counted as
+   * lost to vacancy, priced at a rate it never had, while the occupancy figure
+   * above said 100% — the same card disagreeing with itself. A lease is laid
+   * out as one long stay at its nightly equivalent, which is what it is.
+   */
+  const leaseStays = leases.flatMap(l => {
+    const end = effectiveEnd(l) ?? `${year}-12-31`;
+    if (end < l.startDate) return [];
+    const nights = daysBetween(l.startDate, end) + 1;
+    const nightly = (l.monthlyRent * 12) / 365;
+    return [{
+      checkIn: l.startDate, nights, income: nightly * nights,
+      guestName: l.tenantName, summary: l.tenantName, platform: undefined,
+    }];
+  });
+
+  /** Everything that holds a night, however it was let. */
+  const allStays = [...calendarStays, ...leaseStays];
 
 
   // Net income forecast uses a contribution-margin ratio so fixed PITI is handled correctly.
@@ -1340,7 +1363,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
           </div>
           {(() => {
             const cals = periodMonths.map(({ year: y, mi }) =>
-              monthCalendar(calendarStays, `${y}-${String(mi + 1).padStart(2, '0')}`));
+              monthCalendar(allStays, `${y}-${String(mi + 1).padStart(2, '0')}`));
             const v = vacancyAcross(cals, todayStr);
             if (v.lostNights === 0 && v.openNights === 0) return null;
             return (
@@ -1390,7 +1413,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
               <OccupancyCalendar
                 key={`${y}-${mi}`}
                 month={`${y}-${String(mi + 1).padStart(2, '0')}`}
-                stays={calendarStays}
+                stays={allStays}
                 today={todayStr}
                 compact={periodMonths.length > 1}
                 fmt={fmt}
