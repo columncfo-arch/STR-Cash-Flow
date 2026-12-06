@@ -109,3 +109,93 @@ export function monthCalendar(
     occupancyPct: total > 0 ? (booked / total) * 100 : 0,
   };
 }
+
+// ─── What the empty nights were worth ────────────────────────────────────────
+//
+// A month reading 65% says a third of it went unsold without saying what that
+// cost. Pricing the empty nights at what the sold ones went for turns the
+// percentage into money, which is the form the question is actually asked in.
+//
+// Two figures, not one. A vacant night already past is revenue that will never
+// arrive; a vacant night still ahead is inventory. Adding them together would
+// report next month's unsold nights as a loss, which is just a month that has
+// not finished selling yet.
+
+export interface VacancyValue {
+  /** Empty nights already gone. */
+  lostNights: number;
+  /** Empty nights still to come, today's included. */
+  openNights: number;
+  /**
+   * What a sold night went for this month, averaged.
+   *
+   * The month's own rate rather than the year's: a December vacancy is worth
+   * December's prices. Null where nothing sold and there is no rate to reason
+   * from — then the nights are counted and left unpriced rather than valued at
+   * a figure from somewhere else.
+   */
+  adr: number | null;
+  /** Revenue the empty past nights would have brought at that rate. */
+  lost: number | null;
+  /** Revenue the empty nights ahead would bring at it. */
+  open: number | null;
+}
+
+/**
+ * What a month's empty nights were worth, at the rate its sold nights fetched.
+ *
+ * An upper bound rather than a forecast of recoverable money: filling a
+ * calendar usually means discounting to do it, so the last night sold is
+ * rarely worth as much as the first. It answers "what was this vacancy worth
+ * at today's prices", which is the question that makes a 65% month concrete.
+ *
+ * `fallbackAdr` prices a month that sold nothing — the window's own rate,
+ * where the caller has one. Without it such a month reports nights and no
+ * money.
+ */
+export function vacancyValue(
+  cal: MonthCalendar, today: string, fallbackAdr: number | null = null,
+): VacancyValue {
+  const sold = cal.nights.filter(n => n.occupied && n.rate != null);
+  const adr = sold.length > 0
+    ? sold.reduce((t, n) => t + (n.rate ?? 0), 0) / sold.length
+    : fallbackAdr;
+
+  const vacant = cal.nights.filter(n => !n.occupied);
+  const lostNights = vacant.filter(n => n.date < today).length;
+  const openNights = vacant.length - lostNights;
+
+  return {
+    lostNights,
+    openNights,
+    adr: adr ?? null,
+    lost: adr == null ? null : lostNights * adr,
+    open: adr == null ? null : openNights * adr,
+  };
+}
+
+/** The same, added up over several months. */
+export function vacancyAcross(
+  cals: readonly MonthCalendar[], today: string,
+): VacancyValue {
+  // One rate for the months that sold nothing, taken from the ones that did,
+  // so an empty month is priced at what the window as a whole fetched.
+  const allSold = cals.flatMap(c => c.nights.filter(n => n.occupied && n.rate != null));
+  const windowAdr = allSold.length > 0
+    ? allSold.reduce((t, n) => t + (n.rate ?? 0), 0) / allSold.length
+    : null;
+
+  const parts = cals.map(c => vacancyValue(c, today, windowAdr));
+  const some = (pick: (v: VacancyValue) => number | null) =>
+    parts.some(p => pick(p) != null)
+      ? parts.reduce((t, p) => t + (pick(p) ?? 0), 0)
+      : null;
+
+  return {
+    lostNights: parts.reduce((t, p) => t + p.lostNights, 0),
+    openNights: parts.reduce((t, p) => t + p.openNights, 0),
+    adr: windowAdr,
+    lost: some(p => p.lost),
+    open: some(p => p.open),
+  };
+}

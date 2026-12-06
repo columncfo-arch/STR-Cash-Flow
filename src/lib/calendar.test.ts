@@ -93,3 +93,101 @@ describe('how full the month reads', () => {
     expect(monthCalendar([stay('2026-12-10', 3), stay('2026-12-11', 1)], '2026-12').booked)
       .toBe(3));
 });
+
+// ─── What the empty nights were worth ────────────────────────────────────────
+
+import { vacancyAcross, vacancyValue } from '@/lib/calendar';
+
+/** December 2026: 31 nights, 10 sold at $300. Today is the 11th. */
+const DEC = () => monthCalendar([
+  stay('2026-12-01', 5, 1500),   // 1–5 sold
+  stay('2026-12-08', 5, 1500),   // 8–12 sold
+], '2026-12');
+
+describe('pricing a month’s empty nights', () => {
+  const v = vacancyValue(DEC(), '2026-12-11');
+
+  it('takes the rate the sold nights fetched', () => expect(v.adr).toBeCloseTo(300, 6));
+
+  /**
+   * The distinction that keeps the figure honest. Nights 6, 7 and 10 are gone;
+   * 13 onward are still inventory. Adding them together would report a month
+   * that has not finished selling as a loss.
+   */
+  it('counts only the empty nights already past as lost', () => {
+    // 6, 7, and 10 — the 8th to the 12th are sold, so only 6, 7 before today
+    expect(v.lostNights).toBe(2);
+  });
+
+  it('counts the empty nights from today on as still to sell', () =>
+    // 13–31 is 19 nights
+    expect(v.openNights).toBe(19));
+
+  it('accounts for every night of the month', () => {
+    const sold = DEC().booked;
+    expect(sold + v.lostNights + v.openNights).toBe(31);
+  });
+
+  it('values the lost nights at that rate', () => expect(v.lost).toBeCloseTo(2 * 300, 6));
+  it('values the nights still to sell at it too', () =>
+    expect(v.open).toBeCloseTo(19 * 300, 6));
+
+  it('treats today itself as still sellable', () => {
+    const atStart = vacancyValue(DEC(), '2026-12-06');
+    // The 6th is empty and is today, so it belongs to what is left to sell
+    expect(atStart.lostNights).toBe(0);
+  });
+
+  it('calls the whole month lost once it is over', () => {
+    const after = vacancyValue(DEC(), '2027-01-01');
+    expect(after.openNights).toBe(0);
+    expect(after.lostNights).toBe(21);
+  });
+});
+
+describe('a month that sold nothing', () => {
+  const empty = monthCalendar([], '2026-12');
+
+  it('reports its nights but no money of its own', () => {
+    const v = vacancyValue(empty, '2027-01-01');
+    expect(v.lostNights).toBe(31);
+    expect(v.adr).toBeNull();
+    expect(v.lost).toBeNull();
+  });
+
+  it('is priced at the window’s rate when one is offered', () => {
+    const v = vacancyValue(empty, '2027-01-01', 250);
+    expect(v.adr).toBe(250);
+    expect(v.lost).toBeCloseTo(31 * 250, 6);
+  });
+});
+
+describe('adding the months up', () => {
+  const cals = [
+    monthCalendar([stay('2026-11-01', 10, 2000)], '2026-11'),  // 10 nights at $200
+    DEC(),                                                      // 10 nights at $300
+  ];
+  const v = vacancyAcross(cals, '2026-12-11');
+
+  it('sums the lost nights across them', () =>
+    // November: 30 − 10 = 20, all past. December: 2
+    expect(v.lostNights).toBe(22));
+
+  it('sums the nights still to sell', () => expect(v.openNights).toBe(19));
+
+  it('rates the window over every sold night, not by averaging months', () =>
+    // 10 nights at $200 and 10 at $300
+    expect(v.adr).toBeCloseTo(250, 6));
+
+  it('prices each month at its own rate where it has one', () => {
+    // November's 20 lost at $200, December's 2 at $300
+    expect(v.lost).toBeCloseTo(20 * 200 + 2 * 300, 6);
+  });
+
+  it('reports no money at all where nothing anywhere sold', () => {
+    const none = vacancyAcross([monthCalendar([], '2026-11')], '2027-01-01');
+    expect(none.adr).toBeNull();
+    expect(none.lost).toBeNull();
+    expect(none.lostNights).toBe(30);
+  });
+});

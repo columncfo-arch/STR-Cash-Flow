@@ -9,6 +9,7 @@ import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
 import OccupancyCalendar from '@/components/OccupancyCalendar';
+import { monthCalendar, vacancyAcross } from '@/lib/calendar';
 import MonthStepper from '@/components/MonthStepper';
 import { MonthProgressChart, ProgressPoint } from '@/components/DayCharts';
 import { YearVarianceChart, VarianceDatum, ChartMilestone } from '@/components/YearVarianceChart';
@@ -1303,6 +1304,47 @@ export default function DashboardClient() {
               </span>
             )}
           </div>
+          {(() => {
+            const cals = periodMonths.map(({ year: y, mi }) =>
+              monthCalendar(calendarStays, `${y}-${String(mi + 1).padStart(2, '0')}`));
+            const v = vacancyAcross(cals, todayStr);
+            if (v.lostNights === 0 && v.openNights === 0) return null;
+            return (
+              <div className="flex flex-wrap items-baseline gap-x-6 gap-y-1 mb-4 text-sm">
+                {v.lostNights > 0 && (
+                  <p className="text-slate-600">
+                    <span className="font-semibold text-slate-900">
+                      {v.lost != null ? fmt(v.lost) : '—'}
+                    </span>
+                    {' lost to vacancy'}
+                    <span className="text-slate-400">
+                      {` · ${v.lostNights} night${v.lostNights !== 1 ? 's' : ''} gone`}
+                    </span>
+                  </p>
+                )}
+                {v.openNights > 0 && (
+                  <p className="text-slate-600">
+                    <span className="font-semibold text-slate-900">
+                      {v.open != null ? fmt(v.open) : '—'}
+                    </span>
+                    {' still to sell'}
+                    <span className="text-slate-400">
+                      {` · ${v.openNights} night${v.openNights !== 1 ? 's' : ''} open`}
+                    </span>
+                  </p>
+                )}
+                <InfoTip label="How these are worked out">
+                  Empty nights priced at what this window&apos;s sold nights went for
+                  {v.adr != null ? `, ${fmt(v.adr)} a night` : ''}. Nights already past are
+                  gone; nights from today on are still inventory, which is why they are
+                  counted apart. Treat the lost figure as a ceiling rather than money you
+                  would have banked — filling a calendar usually means discounting to do it,
+                  so the last night sold is rarely worth as much as the first.
+                </InfoTip>
+              </div>
+            );
+          })()}
+
           {/* One calendar per month in the window. A month on its own gets
               the full grid with each night's rate on it; a longer window gets
               the same grid shrunk, which still reads, because what is being
