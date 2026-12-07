@@ -416,8 +416,27 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         {LAYERS.map(layer => {
           const { pct, target, status, partial } = layerPacing(layer.key, portfolio);
           const value = portfolio.actual[layer.key];
+          const on = metric === layer.key;
           return (
-            <div key={layer.key} className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 py-4">
+            // These are the chart's filter. A second row of buttons under the
+            // chart saying the same four words was the same control twice.
+            <button
+              key={layer.key}
+              onClick={() => setMetric(layer.key)}
+              aria-pressed={on}
+              // The border stays one pixel in every state, so selecting a card
+              // cannot nudge the row; the selected one is marked by colour, a
+              // ring and a wash of its own layer's hue, none of which takes up
+              // space.
+              className={`text-left bg-white border rounded-xl px-4 py-4 transition-all duration-150
+                focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/50
+                ${on
+                  ? 'border-emerald-500 ring-1 ring-emerald-500/20 shadow-md'
+                  : 'border-emerald-200 shadow-sm hover:border-emerald-400 hover:shadow-md'}`}
+              style={on
+                ? { backgroundImage: `linear-gradient(180deg, ${layer.color}26 0%, ${layer.color}00 100%)` }
+                : undefined}
+            >
               <p className="text-[11px] text-slate-400 uppercase tracking-wide font-semibold flex items-center gap-1">
                 {layer.label}
                 <InfoTip label={`What ${layer.label} means`}>{layer.tip}</InfoTip>
@@ -442,7 +461,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                   label={`${layer.label}: ${pct == null ? 'no plan' : `${Math.round(pct)}% of plan`}`}
                 />
               </div>
-            </div>
+            </button>
           );
         })}
       </div>
@@ -457,23 +476,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       {live > 1 && (
         <div className="bg-white border border-slate-200 rounded-xl shadow-sm mb-6 overflow-hidden">
           <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-2">
-            <span className="text-xs uppercase tracking-wide text-slate-900 font-semibold">{year}</span>
-            <div className="flex flex-wrap items-center gap-1 ml-auto">
-              {LAYERS.map(l => (
-                <button
-                  key={l.key}
-                  onClick={() => setMetric(l.key)}
-                  aria-pressed={metric === l.key}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                    metric === l.key
-                      ? 'bg-emerald-600 text-white'
-                      : 'border border-slate-200 text-slate-500 hover:border-slate-300'
-                  }`}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
+            <span className="text-xs uppercase tracking-wide text-slate-900 font-semibold">
+              {LAYERS.find(l => l.key === metric)?.label} · {year}
+            </span>
+            <span className="text-[11px] text-slate-400">pick a card above to change this</span>
           </div>
 
           <div className="px-5 pt-4">
