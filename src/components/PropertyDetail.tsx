@@ -1,10 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Plus, Trash2, Wand2 } from 'lucide-react';
+import { ArrowLeft, ChevronDown, Plus, Trash2, Wand2 } from 'lucide-react';
 import DashboardClient from '@/app/(app)/DashboardClient';
 import InfoTip from '@/components/InfoTip';
-import { PLAN_LAYERS, proposePlan, type PlanBasis } from '@/lib/plan';
+import { PLAN_LAYERS, isEmptyPlan, proposePlan, type PlanBasis } from '@/lib/plan';
 import { RECURRENCE_FREQUENCIES, frequencyLabel, everyMonths } from '@/lib/recurrence';
 import {
   EXPENSE_CATEGORIES, type Account, type AnnualStatement, type Expense,
@@ -77,14 +77,45 @@ function TextInput({ value, onCommit, placeholder, type = 'text' }: {
   );
 }
 
-function Card({ title, note, children }: { title: string; note?: string; children: React.ReactNode }) {
+/**
+ * One section of the set-up, shut until it is wanted.
+ *
+ * All five open at once was a wall of about thirty fields, which is a form to
+ * fill in rather than a page to read. Closed, each one says what it already
+ * holds — so the set-up reads as a list of what the app has been told, and
+ * opens only where something needs saying.
+ */
+function Card({ title, note, summary, needed, children, defaultOpen = false }: {
+  title: string;
+  note?: string;
+  /** What this section holds now, in a line. */
+  summary: React.ReactNode;
+  /** Nothing has been entered: the section is worth opening. */
+  needed?: boolean;
+  children: React.ReactNode;
+  defaultOpen?: boolean;
+}) {
+  const [open, setOpen] = useState(defaultOpen);
   return (
     <section className="bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
-      <div className="px-5 py-3 border-b border-slate-100">
-        <h2 className="text-xs uppercase tracking-wide text-slate-900 font-semibold">{title}</h2>
-        {note && <p className="text-xs text-slate-400 mt-1 leading-relaxed">{note}</p>}
-      </div>
-      <div className="p-5">{children}</div>
+      <button
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+        className="w-full text-left px-5 py-3.5 flex items-center gap-3 hover:bg-slate-50 transition-colors"
+      >
+        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${needed ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+        <span className="min-w-0 flex-1">
+          <span className="text-xs uppercase tracking-wide text-slate-900 font-semibold block">{title}</span>
+          <span className="text-xs text-slate-400 block truncate mt-0.5">{summary}</span>
+        </span>
+        <ChevronDown className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} />
+      </button>
+      {open && (
+        <div className="px-5 pb-5 pt-1 border-t border-slate-100">
+          {note && <p className="text-xs text-slate-400 mb-4 mt-3 leading-relaxed">{note}</p>}
+          {children}
+        </div>
+      )}
     </section>
   );
 }
@@ -109,6 +140,7 @@ export default function PropertyDetail({ propertyId }: { propertyId: string }) {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [thisYear, setThisYear] = useState<AnnualStatement | null>(null);
   const [lastYear, setLastYear] = useState<AnnualStatement | null>(null);
+  const [tab, setTab] = useState<'performance' | 'setup'>('performance');
 
   const scoped = (path: string) =>
     `${path}${path.includes('?') ? '&' : '?'}property=${encodeURIComponent(propertyId)}`;
@@ -158,6 +190,15 @@ export default function PropertyDetail({ propertyId }: { propertyId: string }) {
   }
 
   const property = account.properties.find(p => p.id === propertyId);
+  // Sections with nothing in them yet, counted on the tab so the set-up can be
+  // left alone until there is a reason to open it
+  const needed = [
+    !settings.purchasePrice,
+    !settings.monthlyPITI,
+    !expenses.some(e => e.recurring),
+    !Object.values(settings.forecastOverrides ?? {}).some(o => o?.monthlyRevenue?.some(v => v > 0)),
+    isEmptyPlan(settings.plans?.[String(year)]),
+  ].filter(Boolean).length;
   const name = property?.name ?? settings.propertyName;
   const model = property?.model ?? 'str';
   const fmt = (n: number) =>
@@ -203,43 +244,77 @@ export default function PropertyDetail({ propertyId }: { propertyId: string }) {
         ))}
       </nav>
 
-      {/* Its performance, which is the reason to open a property at all. The
-          portfolio is the dashboard now; this is where one unit is read. */}
-      <DashboardClient propertyId={propertyId} />
-
-      <h2 className="text-lg font-bold text-slate-900 mt-10 mb-1">Set up {name}</h2>
-      <p className="text-slate-500 text-sm mb-4">
-        What the app needs to be told about this unit. Everything saves as you leave the field.
-      </p>
-
-      <div className="space-y-6">
-        <AssetCard settings={settings} model={model} name={name} patch={patch} patchProperty={patchProperty} />
-        <FinancingCard settings={settings} patch={patch} fmt={fmt} />
-        <RecurringExpensesCard
-          expenses={expenses} setExpenses={setExpenses} scoped={scoped} fmt={fmt}
-        />
-        <HistoryCard settings={settings} patch={patch} year={year} fmt={fmt} />
-        <PlanCard
-          settings={settings} patch={patch} year={year} fmt={fmt}
-          lastYear={lastYear} thisYear={thisYear}
-        />
+      {/* Reading a property and setting one up are different jobs, and one is
+          done once. Together on a page they made four thousand pixels of
+          scroll where the daily view was buried under a form. */}
+      <div className="flex items-center gap-1.5 mb-6 border-b border-slate-200">
+        {([
+          { id: 'performance' as const, label: 'Performance' },
+          { id: 'setup' as const, label: 'Setup' },
+        ]).map(t => (
+          <button
+            key={t.id}
+            onClick={() => setTab(t.id)}
+            aria-pressed={tab === t.id}
+            className={`px-4 py-2 text-sm font-medium border-b-2 -mb-px transition-colors ${
+              tab === t.id
+                ? 'border-emerald-600 text-slate-900'
+                : 'border-transparent text-slate-500 hover:text-slate-700'
+            }`}
+          >
+            {t.label}
+            {t.id === 'setup' && needed > 0 && (
+              <span className="ml-1.5 text-[10px] font-semibold text-amber-600">{needed}</span>
+            )}
+          </button>
+        ))}
       </div>
+
+      {tab === 'performance' ? (
+        <DashboardClient propertyId={propertyId} />
+      ) : (
+        <>
+          <p className="text-slate-500 text-sm mb-4">
+            What the app has been told about this unit. Open a section to change it; everything saves as you
+            leave the field.
+          </p>
+          <div className="space-y-3">
+            <AssetCard settings={settings} model={model} name={name} patch={patch} patchProperty={patchProperty} fmt={fmt} />
+            <FinancingCard settings={settings} patch={patch} fmt={fmt} />
+            <RecurringExpensesCard
+              expenses={expenses} setExpenses={setExpenses} scoped={scoped} fmt={fmt}
+            />
+            <HistoryCard settings={settings} patch={patch} year={year} fmt={fmt} />
+            <PlanCard
+              settings={settings} patch={patch} year={year} fmt={fmt}
+              lastYear={lastYear} thisYear={thisYear}
+            />
+          </div>
+        </>
+      )}
     </div>
   );
 }
 
 // ── Asset ────────────────────────────────────────────────────────────────────
 
-function AssetCard({ settings, model, name, patch, patchProperty }: {
+function AssetCard({ settings, model, name, patch, patchProperty, fmt }: {
   settings: Settings;
   model: string;
   name: string;
   patch: (p: Partial<Settings>) => void;
   patchProperty: (p: { name?: string; model?: string }) => void;
+  fmt: (n: number) => string;
 }) {
+  const bought = settings.purchasePrice
+    ? `${fmt(settings.purchasePrice)}${settings.purchaseDate ? ` · bought ${settings.purchaseDate}` : ''}`
+    : 'no purchase price yet';
   return (
     <Card
       title="Asset"
+      needed={!settings.purchasePrice}
+      summary={<>{model === 'ltr' ? 'Long-term' : 'Short-term'} · {bought}
+        {settings.propertyValue ? ` · worth ${fmt(settings.propertyValue)}` : ''}</>}
       note="What it is and what it cost. The purchase date also fixes the first month the mortgage was owed, so a unit bought in May is not charged for January."
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -296,6 +371,12 @@ function FinancingCard({ settings, patch, fmt }: {
   return (
     <Card
       title="Mortgage"
+      needed={piti <= 0}
+      summary={piti > 0
+        ? <>{fmt(piti)} a month{settings.mortgageRate ? ` · ${settings.mortgageRate}%` : ''}
+          {settings.loanBalance ? ` · ${fmt(settings.loanBalance)} owed` : ''}
+          {escrow <= 0 ? ' · tax and insurance not split out' : ''}</>
+        : 'no payment entered — every cost figure is revenue minus nothing'}
       note="PITI is the whole payment. Tax and insurance are the part of it that is not the loan — split them out and the statement can report interest, escrow and principal apart, which is what makes NOI and cash flow different numbers."
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -394,6 +475,10 @@ function RecurringExpensesCard({ expenses, setExpenses, scoped, fmt }: {
   return (
     <Card
       title="Recurring expenses"
+      needed={recurring.length === 0}
+      summary={recurring.length === 0
+        ? 'nothing recurring yet'
+        : `${recurring.length} ${recurring.length === 1 ? 'charge' : 'charges'} · ${fmt(perMonth)} a month on average`}
       note="Anything that charges on a schedule — a utility, a subscription, a quarterly tax bill. Entered once here and counted in every month it lands in, on the statement and in the forecast alike. One-off costs go on the Expenses page."
     >
       {recurring.length === 0 ? (
@@ -523,9 +608,14 @@ function HistoryCard({ settings, patch, year, fmt }: {
     setSaved(true);
   }
 
+  const entered = years.filter(y => settings.forecastOverrides?.[String(y)]?.monthlyRevenue?.some(v => v > 0));
   return (
     <Card
       title="Historical data"
+      needed={entered.length === 0}
+      summary={entered.length === 0
+        ? 'no earlier years entered'
+        : `${entered.join(', ')} entered`}
       note="Years from before the app was keeping the books. The monthly figures are what the plan is shaped by — a goal spread evenly calls every January ahead and every July behind — and they are what the long-term forecast grows from."
     >
       <div className="flex flex-wrap items-center gap-1.5 mb-4">
@@ -659,9 +749,14 @@ function PlanCard({ settings, patch, year, fmt, lastYear, thisYear }: {
     setSaved(true);
   }
 
+  const setCount = PLAN_LAYERS.filter(l => stored[l.key] != null).length;
   return (
     <Card
       title="Plan"
+      needed={setCount === 0}
+      summary={setCount === 0
+        ? `nothing set for ${planYear} — every layer is derived`
+        : `${planYear}: ${PLAN_LAYERS.filter(l => stored[l.key] != null).map(l => `${l.label} ${fmt(stored[l.key]!)}`).join(' · ')}`}
       note="What this unit is held to, layer by layer. A layer left empty is derived from the gross goal at the margins the property ran at last year — which is all there used to be, and which gives a unit with no finished year behind it no plan at all."
     >
       <div className="flex flex-wrap items-center gap-1.5 mb-4">

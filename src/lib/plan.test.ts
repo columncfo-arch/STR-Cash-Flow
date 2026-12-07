@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  isEmptyPlan, marginsOf, proposePlan, resolvePlan, spreadAcrossMonths,
+  isEmptyPlan, marginsOf, monthlyPlan, proposePlan, resolvePlan, spreadAcrossMonths,
   type PlanBasis, type PriorMargins,
 } from '@/lib/plan';
 
@@ -153,6 +153,36 @@ describe('spreadAcrossMonths', () => {
   it('is twelve nulls where there is no goal', () => {
     expect(spreadAcrossMonths(null, null)).toEqual(Array(12).fill(null));
     expect(spreadAcrossMonths(0, null)).toEqual(Array(12).fill(null));
+  });
+});
+
+describe('monthlyPlan', () => {
+  const shape = [1000, 1000, 1000, 1000, 1000, 2000, 2000, 2000, 1000, 1000, 1000, 1000];
+
+  it('spreads a revenue layer on last year’s shape', () => {
+    const m = monthlyPlan('grossRevenue', 15_000, shape, 2_099);
+    expect(m[0]!).toBeCloseTo(1000);
+    expect(m[5]!).toBeCloseTo(2000);
+    expect(m.reduce<number>((s, v) => s + (v ?? 0), 0)).toBeCloseTo(15_000);
+  });
+
+  it('charges the mortgage whole in every month rather than scaling it', () => {
+    const piti = 2_000;
+    const m = monthlyPlan('netIncome', 12_000, null, piti);
+    // 12,000 + 24,000 spread evenly is 3,000 a month, less the payment
+    expect(m.every(v => v === 1_000)).toBe(true);
+    expect(m.reduce<number>((s, v) => s + (v ?? 0), 0)).toBeCloseTo(12_000);
+  });
+
+  it('still sums to the year on an uneven shape', () => {
+    const m = monthlyPlan('netIncome', 12_000, shape, 2_099);
+    expect(m.reduce<number>((s, v) => s + (v ?? 0), 0)).toBeCloseTo(12_000);
+    // A busy month keeps more of it; the payment did not move
+    expect(m[5]!).toBeGreaterThan(m[0]!);
+  });
+
+  it('is twelve nulls with no plan', () => {
+    expect(monthlyPlan('operatingIncome', null, shape, 0)).toEqual(Array(12).fill(null));
   });
 });
 

@@ -30,7 +30,18 @@ export type MonthDatum = {
   isCurrent: boolean;
   /** A month still ahead: `actual` is what is booked, not what was earned. */
   isForecast?: boolean;
+  /** Where the month's figure came from, keyed by series id. Only for a
+   *  portfolio, where the bar is a stack of properties. */
+  parts?: Record<string, number>;
 };
+
+/**
+ * One property's slice of the stack.
+ *
+ * Colour follows the property, not its position in the stack, so hiding one
+ * never repaints the others.
+ */
+export type ChartSeries = { key: string; label: string; color: string };
 
 /**
  * Is this month behind its plan by enough to say so?
@@ -52,13 +63,14 @@ const moneyTick = (v: number) => {
 };
 
 function MonthTooltip({
-  active, payload, fmt, actualLabel, pendingNote,
+  active, payload, fmt, actualLabel, pendingNote, series,
 }: {
   active?: boolean;
   payload?: { payload: MonthDatum }[];
   fmt: (n: number) => string;
   actualLabel: string;
   pendingNote: string;
+  series?: ChartSeries[];
 }) {
   if (!active || !payload?.length) return null;
   const d = payload[0].payload;
@@ -69,7 +81,18 @@ function MonthTooltip({
       {/* "Booked", not "so far": these months carry everything sold for them,
           including stays that have not happened yet. */}
       <p className="font-semibold text-slate-800 mb-2">{d.name}{d.isForecast ? ' · booked' : ''}</p>
-      <div className="flex justify-between gap-6">
+      {/* Named, not colour alone: the stack's hues are below 3:1 on white and
+          carry identity, so the figure that belongs to each one is written out */}
+      {series?.map(s => (
+        <div key={s.key} className="flex justify-between gap-6">
+          <span className="text-slate-500 flex items-center gap-1.5 min-w-0">
+            <span className="w-2 h-2 rounded-sm shrink-0" style={{ background: s.color }} />
+            <span className="truncate">{s.label}</span>
+          </span>
+          <span className="font-medium">{fmt(d.parts?.[s.key] ?? 0)}</span>
+        </div>
+      ))}
+      <div className={`flex justify-between gap-6 ${series?.length ? 'border-t border-slate-100 mt-2 pt-2' : ''}`}>
         <span className="text-slate-500">{actualLabel}</span>
         <span className="font-semibold">{fmt(d.actual)}</span>
       </div>
@@ -111,7 +134,7 @@ function MonthTooltip({
  */
 export function YearMonthChart({
   data, fmt, selectedIndex, onSelect, actualLabel = 'Earned', pendingNote = 'No plan for this month',
-  milestones = [],
+  milestones = [], series,
 }: {
   data: MonthDatum[];
   fmt: (n: number) => string;
@@ -122,6 +145,13 @@ export function YearMonthChart({
   pendingNote?: string;
   /** Lease dates to mark on the months they fall in. */
   milestones?: ChartMilestone[];
+  /**
+   * Split each month's bar by property. Without it the bar is one block
+   * coloured by whether the month met its plan, which is what a single
+   * property wants; with it, colour is identity and the plan line alone
+   * carries the comparison.
+   */
+  series?: ChartSeries[];
 }) {
   // Cash flow runs below zero, and a zero line only earns its ink when
   // something crosses it
@@ -161,11 +191,29 @@ export function YearMonthChart({
               fmt={fmt}
               actualLabel={actualLabel}
               pendingNote={pendingNote}
+              series={series}
             />
           )}
         />
         {hasNegative && <ReferenceLine y={0} stroke="#475569" strokeWidth={1.5} />}
-        <Bar dataKey="actual" isAnimationActive={false}>
+        {series?.map(s => (
+          <Bar
+            key={s.key} stackId="month" isAnimationActive={false}
+            dataKey={(d: MonthDatum) => d.parts?.[s.key] ?? 0}
+            fill={s.color}
+            // A hairline of the surface between segments, so two fills that
+            // touch are still two fills
+            stroke="#fff" strokeWidth={1.5}
+          >
+            {/* Months still ahead are held back, as the grey bar does on a
+                single property: that is what is booked, not what was earned */}
+            {data.map((d, i) => (
+              <Cell key={i} opacity={d.isForecast ? 0.4 : 1} />
+            ))}
+          </Bar>
+        ))}
+        {!series && (
+        <Bar dataKey="actual" isAnimationActive={false} radius={[4, 4, 0, 0]}>
           {data.map((d, i) => (
             <Cell
               key={i}
@@ -183,6 +231,7 @@ export function YearMonthChart({
             />
           ))}
         </Bar>
+        )}
         {/* Over the bars, because it is the thing they are measured against.
             Animation off, as on the month charts: the period toggle and the
             month drill-down swap these in and out, and redrawing on every

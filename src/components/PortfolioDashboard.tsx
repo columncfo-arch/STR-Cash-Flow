@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Building2, Plus } from 'lucide-react';
 import { pacingStatus, planShare } from '@/lib/pacing';
-import { resolvePlan } from '@/lib/plan';
+import { PLAN_LAYERS, monthlyPlan, resolvePlan, type PlanKey } from '@/lib/plan';
+import { YearMonthChart, type ChartSeries, type MonthDatum } from '@/components/YearMonthChart';
+import { seriesColor } from '@/lib/seriesColors';
 import PacingRing from '@/components/PacingRing';
 import InfoTip from '@/components/InfoTip';
 import AddPropertyForm from '@/components/AddPropertyForm';
@@ -13,16 +15,13 @@ import type { PropertyModel } from '@/types';
 import { isoDate } from '@/lib/dateRange';
 
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const MONTHS = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 
-/** The four layers of the money, outermost first. */
-const LAYERS = [
-  { key: 'grossRevenue', label: 'Gross Revenue', tip: 'Everything guests paid, before any deduction.' },
-  { key: 'netRevenue', label: 'Net Revenue', tip: 'After platform fees, platform-remitted tax and refunds.' },
-  { key: 'operatingIncome', label: 'NOI', tip: 'Net operating income: net revenue less operating expenses, before the mortgage.' },
-  { key: 'netIncome', label: 'Cash Flow', tip: 'After every cost including the whole mortgage payment. Net income is higher by the principal repaid, which builds equity rather than being spent.' },
-] as const;
+/** The four layers of the money, outermost first — the same four the plan is
+ *  set in, so a card here and a field there cannot mean different things. */
+const LAYERS = PLAN_LAYERS;
 
-type LayerKey = typeof LAYERS[number]['key'];
+type LayerKey = PlanKey;
 
 const rowsForModel = (rows: Row[], model: PropertyModel | 'all') =>
   model === 'all' ? rows : rows.filter(r => r.model === model);
@@ -90,6 +89,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   // Which way of letting the table lists. The roll-up above it is the whole
   // portfolio whatever this is set to.
   const [onlyModel, setOnlyModel] = useState<PropertyModel | 'all'>('all');
+  // Properties switched off in the legend. Absence means shown, so a unit
+  // added later appears rather than having to be turned on.
+  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [metric, setMetric] = useState<LayerKey>('grossRevenue');
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -200,21 +203,32 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   }, [rows]);
 
   const totalsOf = (set: Row[]) => {
-    const actual: Record<LayerKey, number> = { grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 };
-    // A layer's plan is the sum of the plans of the units that have one. A unit
-    // with no goal contributes its actual to the total but nothing to the plan,
-    // which would otherwise read as a shortfall the size of that unit.
-    const plan: Record<LayerKey, number | null> = { grossRevenue: null, netRevenue: null, operatingIncome: null, netIncome: null };
+    const zero = () => ({ grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 });
+    const actual: Record<LayerKey, number> = zero();
+    // A layer's plan is the sum of the plans of the units that have one, and
+    // it is measured against those same units' actuals — not against the
+    // portfolio's. Comparing two properties' takings with one property's goal
+    // is what made net revenue read 154% of plan: the figure was right, the
+    // two sides of it were not the same portfolio.
+    const plan: Record<LayerKey, number | null> = {
+      grossRevenue: null, netRevenue: null, operatingIncome: null, netIncome: null,
+    };
+    const planActual: Record<LayerKey, number> = zero();
+    const planned: Record<LayerKey, number> = zero();
     let nights = 0;
     for (const r of set) {
       nights += r.nights;
       for (const { key } of LAYERS) {
         actual[key] += r[key];
         const t = r.targets[key];
-        if (t != null) plan[key] = (plan[key] ?? 0) + t;
+        if (t != null) {
+          plan[key] = (plan[key] ?? 0) + t;
+          planActual[key] += r[key];
+          planned[key] += 1;
+        }
       }
     }
-    return { actual, plan, nights };
+    return { actual, plan, planActual, planned, nights, units: set.length };
   };
 
   /**
@@ -227,8 +241,67 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * every unit, whatever the filter is set to.
    */
   const portfolio = useMemo(() => totalsOf(rows), [rows]);
-  /** The units the table lists: the whole portfolio, or one way of letting. */
-  const inView = useMemo(() => rowsForModel(rows, onlyModel), [rows, onlyModel]);
+  /**
+   * The units the lower half of the page reports on — the chart and the table
+   * both. The roll-up above them is the whole portfolio whatever this is set
+   * to, which is what keeps the top of the page from echoing the bottom.
+   */
+  const inView = useMemo(
+    () => rowsForModel(rows, onlyModel).filter(r => !hidden.has(r.id)),
+    [rows, onlyModel, hidden],
+  );
+
+  /**
+   * One colour per property, fixed by its place in the portfolio rather than
+   * by its place in the chart — so hiding a unit never repaints the others.
+   */
+  const allSeries: ChartSeries[] = useMemo(
+    () => rows.map((r, i) => ({ key: r.id, label: r.name, color: seriesColor(i) })),
+    [rows],
+  );
+  const series = useMemo(
+    () => allSeries.filter(s => inView.some(r => r.id === s.key)),
+    [allSeries, inView],
+  );
+
+  /**
+   * The year by month, each bar split by property.
+   *
+   * Built from the months themselves rather than from the window totals, so
+   * the chart reads the whole year while the tiles above report the period
+   * picked for them.
+   */
+  const chartData: MonthDatum[] = useMemo(() => {
+    const entries = (data?.entries ?? []).filter(e => inView.some(r => r.id === e.property.id));
+    const plans = entries.map(e => {
+      const annualPITI = e.target.monthlyPITI * 12;
+      const resolved = resolvePlan(
+        e.target.plan ?? undefined, e.target.annualRevenue, e.target.priorMargins, annualPITI,
+      );
+      return monthlyPlan(metric, resolved[metric].value, e.target.priorMonthlyRevenue, e.target.monthlyPITI);
+    });
+
+    return Array.from({ length: 12 }, (_, i) => {
+      const parts: Record<string, number> = {};
+      let actual = 0;
+      for (const e of entries) {
+        const v = e.statement.months[i]?.[metric] ?? 0;
+        parts[e.property.id] = v;
+        actual += v;
+      }
+      // A property with no plan contributes its actual but nothing to the
+      // line, which would otherwise dip by exactly that unit every month
+      const planned = plans.map(p => p[i]).filter((v): v is number => v != null);
+      return {
+        name: MONTHS[i],
+        actual,
+        target: planned.length ? planned.reduce((s, v) => s + v, 0) : null,
+        isCurrent: i === monthIdx,
+        isForecast: i >= monthIdx,
+        parts,
+      };
+    });
+  }, [data, inView, metric, monthIdx]);
 
   // Worst cash flow first. An average hides the one unit losing money, and the
   // whole point of a portfolio view is that it cannot. Cash flow is the bottom
@@ -260,11 +333,20 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    */
   function layerPacing(key: LayerKey, from: ReturnType<typeof totalsOf> = portfolio) {
     const target = from.plan[key];
-    const actual = from.actual[key];
-    if (target == null) return { pct: null, target: null, status: pacingStatus(null) };
+    // The planned units' own figures, so both sides cover the same properties
+    const actual = from.planActual[key];
+    if (target == null) {
+      return { pct: null, target: null, status: pacingStatus(null), partial: null };
+    }
     const variance = actual - target;
     const variancePct = target !== 0 ? (variance / Math.abs(target)) * 100 : null;
-    return { pct: planShare(actual, target), target, status: pacingStatus(variancePct) };
+    return {
+      pct: planShare(actual, target),
+      target,
+      status: pacingStatus(variancePct),
+      // Said out loud when the plan covers only some of the portfolio
+      partial: from.planned[key] < from.units ? `${from.planned[key]} of ${from.units}` : null,
+    };
   }
 
   return (
@@ -332,7 +414,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {LAYERS.map(layer => {
-          const { pct, target, status } = layerPacing(layer.key, portfolio);
+          const { pct, target, status, partial } = layerPacing(layer.key, portfolio);
           const value = portfolio.actual[layer.key];
           return (
             <div key={layer.key} className="bg-white border border-slate-200 rounded-xl shadow-sm px-4 py-4">
@@ -351,6 +433,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                       $80,000. */}
                   <p className={`text-[11px] truncate mt-0.5 ${target == null ? 'text-slate-400' : status.color}`}>
                     {target == null ? 'no plan set' : `of ${fmt(target)} plan`}
+                    {partial && <span className="text-slate-400"> · {partial} planned</span>}
                   </p>
                 </div>
                 <PacingRing
@@ -364,6 +447,107 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         })}
       </div>
       </>
+      )}
+
+      {/* ── The year, month by month ──
+          The dashboard is the portfolio, so this is the portfolio's year:
+          one bar per month, split by the property it came from. Colour is
+          identity here, which is why the plan is a line rather than a colour
+          — a stack cannot be green for one unit and red for another. */}
+      {live > 1 && (
+        <div className="bg-white border border-slate-200 rounded-xl shadow-sm mb-6 overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-2">
+            <span className="text-xs uppercase tracking-wide text-slate-900 font-semibold">{year}</span>
+            <div className="flex flex-wrap items-center gap-1 ml-auto">
+              {LAYERS.map(l => (
+                <button
+                  key={l.key}
+                  onClick={() => setMetric(l.key)}
+                  aria-pressed={metric === l.key}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                    metric === l.key
+                      ? 'bg-emerald-600 text-white'
+                      : 'border border-slate-200 text-slate-500 hover:border-slate-300'
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="px-5 pt-4">
+            {/* One control for the whole lower half of the page: the chart
+                and the table below it both report what is selected here.
+                The legend is the filter — a separate list of checkboxes
+                beside a legend saying the same names is two controls for
+                one job. */}
+            <div className="flex flex-wrap items-center gap-1.5 mb-4">
+              {mixed && ([
+                { id: 'all' as const, label: 'All' },
+                { id: 'str' as const, label: 'Short-term' },
+                { id: 'ltr' as const, label: 'Long-term' },
+              ]).map(opt => (
+                <button
+                  key={opt.id}
+                  onClick={() => { setOnlyModel(opt.id); setHidden(new Set()); }}
+                  aria-pressed={onlyModel === opt.id}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                    onlyModel === opt.id
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-200 text-slate-500 hover:border-slate-300'
+                  }`}
+                >
+                  {opt.label}
+                  <span className="ml-1.5 opacity-60">{rowsForModel(rows, opt.id).length}</span>
+                </button>
+              ))}
+              {mixed && <span className="w-px h-4 bg-slate-200 mx-1" />}
+              {allSeries
+                .filter(s => rowsForModel(rows, onlyModel).some(r => r.id === s.key))
+                .map(s => {
+                  const on = !hidden.has(s.key);
+                  return (
+                    <button
+                      key={s.key}
+                      onClick={() => setHidden(prev => {
+                        const next = new Set(prev);
+                        if (next.has(s.key)) next.delete(s.key); else next.add(s.key);
+                        return next;
+                      })}
+                      aria-pressed={on}
+                      className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border transition-colors ${
+                        on ? 'border-slate-200 text-slate-700' : 'border-slate-100 text-slate-300'
+                      }`}
+                    >
+                      <span
+                        className="w-2.5 h-2.5 rounded-sm shrink-0"
+                        style={{ background: on ? s.color : '#e2e8f0' }}
+                      />
+                      {s.label}
+                    </button>
+                  );
+                })}
+            </div>
+
+            {series.length === 0 ? (
+              <p className="text-sm text-slate-400 py-12 text-center">Nothing selected.</p>
+            ) : (
+              <YearMonthChart
+                data={chartData}
+                series={series}
+                fmt={fmt}
+                selectedIndex={null}
+                onSelect={() => {}}
+                actualLabel={LAYERS.find(l => l.key === metric)?.label ?? 'Total'}
+                pendingNote="No plan for this month"
+              />
+            )}
+            <p className="text-[11px] text-slate-400 pb-4 pt-2">
+              Dashed line is the plan. Months from {MONTHS[monthIdx]} on are what is on the books, not what has been earned.
+            </p>
+          </div>
+        </div>
       )}
 
       {/* ── What is coming on the tenancies ──
@@ -410,33 +594,9 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                 average will always hide it otherwise.
               </InfoTip>
             </span>
-            {/* Scopes the table, and nothing above it: the roll-up is the
-                portfolio whatever this is set to. Only where there is
-                something to choose between — with one way of letting, a
-                filter that can only be left alone is furniture. */}
-            {mixed && (
-              <div className="flex flex-wrap items-center gap-1 ml-auto">
-                {([
-                  { id: 'all' as const, label: 'All' },
-                  { id: 'str' as const, label: 'Short-term' },
-                  { id: 'ltr' as const, label: 'Long-term' },
-                ]).map(opt => (
-                  <button
-                    key={opt.id}
-                    onClick={() => setOnlyModel(opt.id)}
-                    aria-pressed={onlyModel === opt.id}
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
-                      onlyModel === opt.id
-                        ? 'bg-slate-900 text-white'
-                        : 'border border-slate-200 text-slate-500 hover:border-slate-300'
-                    }`}
-                  >
-                    {opt.label}
-                    <span className="ml-1.5 opacity-60">{rowsForModel(rows, opt.id).length}</span>
-                  </button>
-                ))}
-              </div>
-            )}
+            <span className="text-[11px] text-slate-400 ml-auto">
+              {inView.length === live ? 'all properties' : `${inView.length} of ${live}`}
+            </span>
           </div>
 
           <div className="overflow-x-auto">

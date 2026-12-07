@@ -136,6 +136,26 @@ export function spreadAcrossMonths(annual: number | null, priorMonthly: number[]
   return priorMonthly.map(v => (v / total) * annual);
 }
 
+/**
+ * One layer's plan, month by month.
+ *
+ * Cash flow is spread before the mortgage and charged it whole in each month,
+ * because the payment is fixed: scaling it with revenue would plan a thin month
+ * to pay less of it than a busy one. Every other layer moves with revenue and
+ * is spread as it is.
+ */
+export function monthlyPlan(
+  key: PlanKey,
+  annual: number | null,
+  priorMonthly: number[] | null,
+  monthlyPITI: number,
+): (number | null)[] {
+  if (annual == null) return Array(12).fill(null);
+  if (key !== 'netIncome') return spreadAcrossMonths(annual, priorMonthly);
+  return spreadAcrossMonths(annual + monthlyPITI * 12, priorMonthly)
+    .map(v => (v == null ? null : v - monthlyPITI));
+}
+
 /** Does this plan hold any figure at all? */
 export function isEmptyPlan(plan: PropertyPlan | undefined): boolean {
   return !plan || Object.values(plan).every(v => v == null);
