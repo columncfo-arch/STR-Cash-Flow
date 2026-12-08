@@ -54,12 +54,13 @@ interface Row {
   targets: Record<LayerKey, number | null>;
 }
 
-type Period = 'month' | 'ytd' | 'year';
+type Period = 'month' | 'ytd' | 'year' | 'custom';
 
 const PERIODS: { id: Period; label: string }[] = [
   { id: 'month', label: 'This Month' },
   { id: 'ytd', label: 'YTD' },
   { id: 'year', label: 'Full Year' },
+  { id: 'custom', label: 'Custom' },
 ];
 
 /**
@@ -93,6 +94,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   // added later appears rather than having to be turned on.
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [metric, setMetric] = useState<LayerKey>('grossRevenue');
+  // Months, not days: every figure the portfolio reports is monthly, so a day
+  // picker would imply a precision the statements do not have.
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
   const [adding, setAdding] = useState(false);
 
   useEffect(() => {
@@ -105,11 +110,18 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);
   }, [data?.currency]);
 
-  const monthsInWindow = useMemo(() => (
-    period === 'month' ? [monthIdx]
-      : period === 'ytd' ? Array.from({ length: monthIdx + 1 }, (_, i) => i)
-      : Array.from({ length: 12 }, (_, i) => i)
-  ), [period, monthIdx]);
+  const monthsInWindow = useMemo(() => {
+    if (period === 'month') return [monthIdx];
+    if (period === 'ytd') return Array.from({ length: monthIdx + 1 }, (_, i) => i);
+    if (period === 'year') return Array.from({ length: 12 }, (_, i) => i);
+    // A range the wrong way round selects nothing rather than silently
+    // swapping its ends, which would report a window nobody asked for
+    if (!customFrom || !customTo || customFrom > customTo) return [];
+    return Array.from({ length: 12 }, (_, i) => i).filter(i => {
+      const key = `${year}-${String(i + 1).padStart(2, '0')}`;
+      return key >= customFrom && key <= customTo;
+    });
+  }, [period, monthIdx, customFrom, customTo, year]);
 
   const rows: Row[] = useMemo(() => (data?.entries ?? []).map(entry => {
     const months = monthsInWindow.map(i => entry.statement.months[i]).filter(Boolean);
@@ -321,7 +333,10 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const mixed = models.size > 1;
   const periodLabel = period === 'month' ? `${MONTHS_LONG[monthIdx]} ${year}`
     : period === 'ytd' ? `Jan – ${MONTHS_LONG[monthIdx].slice(0, 3)} ${year}`
-    : `${year}`;
+    : period === 'year' ? `${year}`
+    : monthsInWindow.length
+      ? `${MONTHS[monthsInWindow[0]]} – ${MONTHS[monthsInWindow[monthsInWindow.length - 1]]} ${year}`
+      : 'pick a range';
 
   /**
    * Each layer's share of the gross target.
@@ -366,27 +381,60 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
             </p>
           )}
         </div>
-        <div className="flex items-center gap-1.5">
+        {/* Adding a property belongs with the list of them, not up here
+            beside the window the figures are read over — but with one
+            property there is no list, so the button has nowhere else to be. */}
+        {live === 1 && (
           <button
             onClick={() => setAdding(true)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-slate-200 text-slate-600 hover:border-emerald-300 hover:text-emerald-700 bg-white transition-colors"
           >
             <Plus className="w-3 h-3" /> Add property
           </button>
-          {live > 1 && PERIODS.map(p => (
-            <button
-              key={p.id}
-              onClick={() => setPeriod(p.id)}
-              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
-                period === p.id
-                  ? 'bg-emerald-600 text-white'
-                  : 'border border-slate-200 text-slate-600 hover:border-emerald-300 bg-white'
-              }`}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
+        )}
+        {live > 1 && (
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            {PERIODS.map(p => (
+              <button
+                key={p.id}
+                onClick={() => {
+                  setPeriod(p.id);
+                  // Opening Custom on an empty range would zero every tile, so
+                  // it starts where YTD left off and is narrowed from there
+                  if (p.id === 'custom' && !customFrom && !customTo) {
+                    setCustomFrom(`${year}-01`);
+                    setCustomTo(`${year}-${String(monthIdx + 1).padStart(2, '0')}`);
+                  }
+                }}
+                aria-pressed={period === p.id}
+                className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
+                  period === p.id
+                    ? 'bg-emerald-600 text-white'
+                    : 'border border-slate-200 text-slate-600 hover:border-emerald-300 bg-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+            {period === 'custom' && (
+              <div className="flex items-center gap-2 w-full justify-end mt-1">
+                <input
+                  type="month" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
+                  min={`${year}-01`} max={`${year}-12`}
+                  className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
+                  aria-label="From month"
+                />
+                <span className="text-xs text-slate-400">to</span>
+                <input
+                  type="month" value={customTo} onChange={e => setCustomTo(e.target.value)}
+                  min={`${year}-01`} max={`${year}-12`}
+                  className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
+                  aria-label="To month"
+                />
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* A new unit becomes the one in view, so the whole app — its dashboard,
@@ -603,6 +651,12 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
             <span className="text-[11px] text-slate-400 ml-auto">
               {inView.length === live ? 'all properties' : `${inView.length} of ${live}`}
             </span>
+            <button
+              onClick={() => setAdding(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium border border-slate-200 text-slate-600 hover:border-emerald-300 hover:text-emerald-700 bg-white transition-colors"
+            >
+              <Plus className="w-3 h-3" /> Add property
+            </button>
           </div>
 
           <div className="overflow-x-auto">

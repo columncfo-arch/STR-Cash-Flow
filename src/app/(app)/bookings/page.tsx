@@ -5,6 +5,7 @@ import PlatformBadge from '@/components/PlatformBadge';
 import { format } from 'date-fns';
 import { Pencil, Plus, X, Check, AlertTriangle, Download, Trash2 } from 'lucide-react';
 import MonthStepper from '@/components/MonthStepper';
+import DateRangeCalendar from '@/components/DateRangeCalendar';
 import { RANGE_PRESETS, presetRange, inRange, type RangePreset, monthOf, monthRange } from '@/lib/dateRange';
 import { classifyClashes } from '@/lib/overlap';
 import { backupFilename, bookingsToCsv } from '@/lib/bookingCsv';
@@ -457,22 +458,14 @@ export default function BookingsPage() {
                 ))}
               </select>
             </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Check-in</label>
-              <input
-                type="date"
-                value={newBooking.checkIn}
-                onChange={e => setNewBooking(p => ({ ...p, checkIn: e.target.value }))}
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Check-out</label>
-              <input
-                type="date"
-                value={newBooking.checkOut}
-                onChange={e => setNewBooking(p => ({ ...p, checkOut: e.target.value }))}
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"
+            {/* Both ends on one calendar. Two date fields made you hold the
+                calendar in your head and let you pick a check-out before the
+                check-in; here the nights are the thing you click. */}
+            <div className="col-span-2 md:col-span-3">
+              <label className="text-xs text-slate-500 block mb-1">Stay dates</label>
+              <DateRangeCalendar
+                value={{ from: newBooking.checkIn, to: newBooking.checkOut }}
+                onChange={r => setNewBooking(p => ({ ...p, checkIn: r.from, checkOut: r.to }))}
               />
             </div>
             <div>
