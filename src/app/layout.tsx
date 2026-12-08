@@ -12,7 +12,7 @@ const description = 'Short-term rental financial intelligence';
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.hostcfo.com'),
   // template applies to child segments, so a page's own title reads
-  // "CFO Dashboard · HostCFO" rather than replacing the brand outright
+  // "Portfolio · HostCFO" rather than replacing the brand outright
   title: {
     default: 'HostCFO',
     template: '%s · HostCFO',

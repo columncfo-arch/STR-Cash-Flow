@@ -5,7 +5,7 @@ import PortfolioDashboard from '@/components/PortfolioDashboard';
 // metadata cannot be exported from a Client Component, so this page stays a
 // Server Component and the interactive dashboard lives in its children.
 export const metadata: Metadata = {
-  title: 'CFO Dashboard',
+  title: 'Portfolio',
 };
 
 /**
