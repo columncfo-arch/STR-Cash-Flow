@@ -60,6 +60,9 @@ function milestonesIn(leases: Lease[], year: number): Milestone[] {
 /** A property's year, and what it is being held to. */
 export interface PortfolioEntry {
   property: Property;
+  /** Years this unit has books for, so a portfolio year picker can offer the
+   *  union of them rather than only the years of whichever unit is active. */
+  years: number[];
   /** Months carry their totals but not their individual bookings — the
    *  portfolio view aggregates, and a year of stays for every unit is the bulk
    *  of the payload for figures nothing on that page reads. */
@@ -109,7 +112,7 @@ export async function GET(req: Request) {
 
     const entries = await Promise.all(
       allScopes(userId, account).map(async ({ property, scope }): Promise<PortfolioEntry> => {
-        const [{ statement }, { statement: priorYear }, settings, leases] = await Promise.all([
+        const [{ statement, years }, { statement: priorYear }, settings, leases] = await Promise.all([
           buildAnnualStatement(scope, year),
           buildAnnualStatement(scope, year - 1),
           loadSettings(scope),
@@ -131,6 +134,7 @@ export async function GET(req: Request) {
         const prior = settings.forecastOverrides?.[String(year - 1)]?.monthlyRevenue;
         return {
           property,
+          years,
           statement: {
             ...statement,
             months: statement.months.map(stripBookings),
@@ -154,7 +158,10 @@ export async function GET(req: Request) {
       }),
     );
 
-    return NextResponse.json({ year, currency: account.currency, entries });
+    // The union, so a year any unit has books for can be selected even when
+    // the others were bought later
+    const years = [...new Set(entries.flatMap(e => e.years))].sort((a, b) => b - a);
+    return NextResponse.json({ year, currency: account.currency, years, entries });
   } catch (err) {
     if (err instanceof AuthError) return unauthorized();
     console.error('Portfolio GET error:', err);
