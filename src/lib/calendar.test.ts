@@ -191,3 +191,55 @@ describe('adding the months up', () => {
     expect(none.lostNights).toBe(30);
   });
 });
+
+describe('arrivals and departures', () => {
+  const stay = (over: Partial<CalendarStay> = {}): CalendarStay => ({
+    id: 'b1', checkIn: '2026-03-04', nights: 3, income: 600, guestName: 'Ada', ...over,
+  });
+
+  it('marks the first night as the arrival and nothing else', () => {
+    const cal = monthCalendar([stay()], '2026-03');
+    expect(cal.nights[3].arrival?.guest).toBe('Ada');   // the 4th
+    expect(cal.nights[4].arrival).toBeUndefined();      // the 5th
+    expect(cal.nights[5].arrival).toBeUndefined();      // the 6th
+  });
+
+  it('marks the morning after the last night as the departure', () => {
+    const cal = monthCalendar([stay()], '2026-03');
+    // Three nights from the 4th: the 4th, 5th and 6th. They leave on the 7th.
+    expect(cal.nights[6].departure?.guest).toBe('Ada');
+    expect(cal.nights[6].occupied).toBe(false);
+  });
+
+  it('carries both ends of the stay on every night of it', () => {
+    const cal = monthCalendar([stay()], '2026-03');
+    for (const i of [3, 4, 5]) {
+      expect(cal.nights[i].stay).toMatchObject({
+        id: 'b1', checkIn: '2026-03-04', checkOut: '2026-03-07', nights: 3, income: 600,
+      });
+    }
+  });
+
+  it('puts a same-day turnover’s arrival and departure on one square', () => {
+    const cal = monthCalendar(
+      [stay(), stay({ id: 'b2', checkIn: '2026-03-07', nights: 2, guestName: 'Grace' })],
+      '2026-03',
+    );
+    const seventh = cal.nights[6];
+    expect(seventh.departure?.guest).toBe('Ada');
+    expect(seventh.arrival?.guest).toBe('Grace');
+    expect(seventh.occupied).toBe(true);
+  });
+
+  it('shows a departure for a stay that began in the month before', () => {
+    const cal = monthCalendar([stay({ checkIn: '2026-02-27', nights: 2 })], '2026-03');
+    expect(cal.nights[0].departure?.guest).toBe('Ada');  // the 1st
+    expect(cal.nights[0].occupied).toBe(false);
+  });
+
+  it('leaves the departure off the grid when it falls in the next month', () => {
+    const cal = monthCalendar([stay({ checkIn: '2026-03-30', nights: 2 })], '2026-03');
+    expect(cal.nights[30].occupied).toBe(true);          // the 31st
+    expect(cal.nights.some(n => n.departure)).toBe(false);
+  });
+});

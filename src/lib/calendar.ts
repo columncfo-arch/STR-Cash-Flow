@@ -14,12 +14,37 @@ import { addDays } from '@/lib/dateRange';
 
 /** What this needs of a booking to place it on a calendar. */
 export interface CalendarStay {
+  /** The booking's own id, so a square can lead back to the reservation.
+   *  A lease has none: it is not on the bookings page. */
+  id?: string;
   checkIn: string;
   nights: number;
   income: number;
   guestName?: string;
   summary?: string;
   platform?: string;
+}
+
+/**
+ * The reservation behind a square.
+ *
+ * Carried on the night rather than looked up again, so the hover card and the
+ * link out have the whole stay — both its ends, not just the night under the
+ * cursor.
+ */
+export interface StayRef {
+  id?: string;
+  guest: string;
+  platform?: string;
+  /** First night. */
+  checkIn: string;
+  /** The morning they leave — the day after the last night. */
+  checkOut: string;
+  nights: number;
+  /** The whole stay. */
+  income: number;
+  /** Income spread over the nights. */
+  rate: number;
 }
 
 /** One square of the grid. */
@@ -33,6 +58,18 @@ export interface CalendarNight {
   rate: number | null;
   guest: string;
   platform?: string;
+  /** The reservation holding this night, where one does. */
+  stay?: StayRef;
+  /** A stay's first night is tonight — they arrive today. */
+  arrival?: StayRef;
+  /**
+   * A stay's last night was yesterday — they leave this morning.
+   *
+   * The checkout day is not a night sold, so the square is not occupied by
+   * that stay. It still belongs to it until the keys are back, and on a
+   * same-day turnover it carries both this and an `arrival`.
+   */
+  departure?: StayRef;
 }
 
 export interface MonthCalendar {
@@ -83,21 +120,40 @@ export function monthCalendar(
     platform: undefined,
   }));
 
+  const cellFor = (date: string): CalendarNight | undefined =>
+    date.startsWith(prefix) ? nights[Number(date.slice(8, 10)) - 1] : undefined;
+
   for (const stay of stays) {
     if (stay.income <= 0 || !stay.checkIn) continue;
     const span = Math.max(1, stay.nights || 0);
     const rate = stay.income / span;
     const guest = stay.guestName?.trim() || stay.summary?.trim() || '';
+    const ref: StayRef = {
+      id: stay.id,
+      guest,
+      platform: stay.platform,
+      checkIn: stay.checkIn,
+      checkOut: addDays(stay.checkIn, span),
+      nights: span,
+      income: stay.income,
+      rate,
+    };
+
     for (let n = 0; n < span; n++) {
-      const date = addDays(stay.checkIn, n);
-      if (!date.startsWith(prefix)) continue;
-      const cell = nights[Number(date.slice(8, 10)) - 1];
+      const cell = cellFor(addDays(stay.checkIn, n));
       if (!cell) continue;
       cell.occupied = true;
       cell.rate = rate;
       cell.guest = guest;
       cell.platform = stay.platform;
+      cell.stay = ref;
+      if (n === 0) cell.arrival = ref;
     }
+
+    // The morning after the last night, which may be in the next month — and
+    // may be the day another stay arrives
+    const out = cellFor(ref.checkOut);
+    if (out) out.departure = ref;
   }
 
   const booked = nights.filter(n => n.occupied).length;

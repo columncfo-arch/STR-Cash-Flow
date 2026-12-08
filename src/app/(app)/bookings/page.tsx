@@ -67,6 +67,8 @@ export default function BookingsPage() {
   // Always load the full set and narrow client-side, so switching range is
   // instant and the API's year-prefix filter stays untouched.
   const [preset, setPreset] = useState<RangePreset>('month');
+  /** A reservation arrived at from the calendar, ringed until it is left. */
+  const [focusId, setFocusId] = useState<string | null>(null);
   const [range, setRange] = useState(() => presetRange('month'));
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipBlurRef = useRef(false);
@@ -111,12 +113,41 @@ export default function BookingsPage() {
   useEffect(() => {
     load();
     fetch('/api/settings').then(r => r.json()).then(setSettings);
+    // A square on the occupancy calendar links here with the reservation it
+    // belongs to. Read from the URL rather than through useSearchParams,
+    // which would need a Suspense boundary around a page that is already
+    // client-rendered.
+    const id = new URLSearchParams(window.location.search).get('booking');
+    if (id) {
+      setFocusId(id);
+      // The whole history, or the stay would have to fall inside whatever
+      // window the page last had — the link knows which booking it means,
+      // not which month the reader was looking at.
+      setPreset('all');
+      setRange(presetRange('all'));
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  /**
+   * Scroll the linked booking into view and ring it, once its row exists.
+   *
+   * The highlight stays until something else is clicked rather than fading on
+   * a timer: a row that stops being marked while being read is worse than one
+   * that stays marked a little too long.
+   */
+  useEffect(() => {
+    if (!focusId || !bookings.length) return;
+    const row = document.getElementById(`booking-${focusId}`);
+    row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focusId, bookings.length]);
 
   function applyPreset(id: Exclude<RangePreset, 'custom'>) {
     setPreset(id);
     setRange(presetRange(id));
+    // Changing the window is the reader moving on from the booking they
+    // followed a link to
+    setFocusId(null);
   }
 
   /** Which month the window sits in, once it is a single whole month. */
@@ -576,8 +607,11 @@ export default function BookingsPage() {
                   <>
                     <tr
                       key={b.id}
+                      id={`booking-${b.id}`}
                       className={`border-b ${
-                        isEditing
+                        focusId === b.id
+                          ? 'border-emerald-300 bg-emerald-50/70 ring-2 ring-inset ring-emerald-500/50'
+                          : isEditing
                           ? 'border-slate-200 bg-slate-50'
                           : clashes.doubleBooked.has(b.id)
                           ? 'border-red-200 bg-red-50 hover:bg-red-100/70'

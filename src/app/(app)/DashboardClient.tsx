@@ -460,6 +460,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     ...(statement?.months.flatMap(m => m.bookings) ?? []),
     ...(prevStatement?.months.flatMap(m => m.bookings) ?? []),
   ].map(b => ({
+    id: b.id,
     checkIn: b.checkIn, nights: b.nights, income: b.income,
     guestName: b.guestName, summary: b.summary, platform: b.platform,
   }));
@@ -1415,6 +1416,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                 month={`${y}-${String(mi + 1).padStart(2, '0')}`}
                 stays={allStays}
                 today={todayStr}
+                hrefForStay={stay => (stay.id ? `/bookings?booking=${encodeURIComponent(stay.id)}` : null)}
                 compact={periodMonths.length > 1}
                 fmt={fmt}
               />
