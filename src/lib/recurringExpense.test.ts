@@ -68,6 +68,26 @@ describe('a monthly cost that runs for five years', () => {
     expect(after.totalOperatingExpenses).toBe(0);
   });
 
+  it('takes the whole series out of cash flow, not one month of it', async () => {
+    const userId = 'rec-cash-flow';
+    await seed(userId, []);
+    const { statement: before } = await buildAnnualStatement(scopeFor(userId), 2027);
+    await seed(userId, [expense()]);
+    const { statement: after } = await buildAnnualStatement(scopeFor(userId), 2027);
+    expect(before.netIncome - after.netIncome).toBe(557 * 12);
+  });
+
+  it('leaves cash flow alone when the cost is capital', async () => {
+    // Capital spend is outside NOI by design. It is also outside cash flow,
+    // which is why a roof entered under Capital Expenditure moves neither.
+    const userId = 'rec-capex';
+    await seed(userId, [expense({ category: 'capex' })]);
+    const { statement } = await buildAnnualStatement(scopeFor(userId), 2027);
+    expect(statement.capitalExpenses).toBe(557 * 12);
+    expect(statement.totalOperatingExpenses).toBe(0);
+    expect(statement.netIncome).toBe(0);
+  });
+
   it('counts once a year when that is the cadence asked for', async () => {
     const userId = 'rec-annual';
     await seed(userId, [expense({ recurrenceFrequency: 'annual' })]);
