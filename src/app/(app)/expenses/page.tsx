@@ -7,12 +7,11 @@ import MonthStepper from '@/components/MonthStepper';
 import { RANGE_PRESETS, presetRange, type RangePreset, monthOf, monthRange, isoDate } from '@/lib/dateRange';
 import {
   RECURRENCE_FREQUENCIES, DEFAULT_FREQUENCY, chargeableMonths, chargesIn, frequencyLabel,
-  occursInMonth, type Charge,
+  type Charge,
 } from '@/lib/recurrence';
 import InfoTip from '@/components/InfoTip';
 
 const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 function byCategory(charges: Charge[]): Record<string, number> {
   return charges.map(c => c.expense).reduce((acc, e) => {
@@ -205,36 +204,53 @@ function ExpenseForm({ f, onChange, onSave, onCancel, submitLabel = 'Add' }: {
           placeholder="0.00" min="0" step="0.01"
           className={`w-full text-sm border rounded-lg px-3 py-2 ${err.amount ? 'border-red-400 ' : 'border-slate-200'}`} />
       </div>
+      {/* Whether it repeats is the first thing to say about a cost, not a
+          checkbox under the fields: a five-year commitment entered as a
+          one-off is wrong in a way nothing downstream can correct. */}
       <div className="col-span-2 md:col-span-4 flex flex-wrap items-end gap-4">
-        <label className="flex items-center gap-2 text-sm text-slate-600">
-          <input type="checkbox" checked={f.recurring} onChange={e => onChange({ recurring: e.target.checked })} />
-          Repeats
-        </label>
-        {f.recurring && (
-          <>
-            <div>
-              <label className="text-xs text-slate-500 mb-1 flex items-center gap-1">
-                How often
-                <InfoTip label="How a repeat is charged">
-                  Charged in the month of the date above, then every{' '}
-                  {f.recurrenceFrequency === 'monthly' ? 'month'
-                    : f.recurrenceFrequency === 'quarterly' ? 'three months' : 'year'} after it.
-                </InfoTip>
-              </label>
-              <select
-                value={f.recurrenceFrequency}
-                onChange={e => onChange({ recurrenceFrequency: e.target.value as RecurrenceFrequency })}
-                className="text-sm border border-slate-200 rounded-lg px-3 py-2"
+        <div>
+          <label className="text-xs text-slate-500 block mb-1">How often</label>
+          <div className="flex gap-1 bg-slate-100 rounded-lg p-1">
+            <button
+              type="button"
+              onClick={() => onChange({ recurring: false })}
+              aria-pressed={!f.recurring}
+              className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                !f.recurring ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+              }`}
+            >
+              Just once
+            </button>
+            {RECURRENCE_FREQUENCIES.map(o => (
+              <button
+                key={o.id}
+                type="button"
+                onClick={() => onChange({ recurring: true, recurrenceFrequency: o.id })}
+                aria-pressed={f.recurring && f.recurrenceFrequency === o.id}
+                className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                  f.recurring && f.recurrenceFrequency === o.id
+                    ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
+                }`}
               >
-                {RECURRENCE_FREQUENCIES.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
-              </select>
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Ends (optional)</label>
-              <input type="date" value={f.recurrenceEnd} onChange={e => onChange({ recurrenceEnd: e.target.value })}
-                className="text-sm border border-slate-200 rounded-lg px-3 py-2" />
-            </div>
-          </>
+                {o.short}
+              </button>
+            ))}
+          </div>
+        </div>
+        {f.recurring && (
+          <div>
+            <label className="text-xs text-slate-500 mb-1 flex items-center gap-1">
+              Until (optional)
+              <InfoTip label="How a repeat is charged">
+                Charged in the month of the date above, then every{' '}
+                {f.recurrenceFrequency === 'monthly' ? 'month'
+                  : f.recurrenceFrequency === 'quarterly' ? 'three months' : 'year'} after it.
+                Leave this empty and it carries on until you say otherwise.
+              </InfoTip>
+            </label>
+            <input type="date" value={f.recurrenceEnd} onChange={e => onChange({ recurrenceEnd: e.target.value })}
+              className="text-sm border border-slate-200 rounded-lg px-3 py-2" />
+          </div>
         )}
       </div>
       <div className="flex items-end gap-2 col-span-2 md:col-span-4">
@@ -267,9 +283,6 @@ export default function ExpensesPage() {
   // Bulk entry state
   // The month grid is the page's primary surface: one month, one column of
   // amounts, one save.
-  const [gridMonth, setGridMonth] = useState(() => new Date().toISOString().slice(0, 7));
-  const [draft, setDraft] = useState<Record<string, string>>({});
-  const [saving, setSaving] = useState(false);
   const [showAnalysis, setShowAnalysis] = useState(false);
 
   const fmt = (n: number) =>
@@ -330,10 +343,17 @@ export default function ExpensesPage() {
   // range, an annual one has the month it actually falls in.
   const visible = chargesIn(allExpenses, chargeableMonths(range, allExpenses, isoDate(new Date())));
 
-  const rangeLabel = preset === 'all'
-    ? 'across all dates'
-    : RANGE_PRESETS.find(p => p.id === preset)?.label.toLowerCase()
-      ?? `${range.from || '…'} to ${range.to || '…'}`;
+  // Named, not labelled: "December 2026" beats "month" for a window you have
+  // just stepped to
+  const rangeLabel = shownMonth
+    ? `${MONTHS_SHORT[Number(shownMonth.slice(5, 7)) - 1]} ${shownMonth.slice(0, 4)}`
+    : preset === 'all'
+      ? 'all time'
+      : preset === 'ytd'
+        ? `${new Date().getFullYear()} to date`
+        : preset === 'last12'
+          ? 'the last 12 months'
+          : `${range.from || '…'} to ${range.to || '…'}`;
 
   async function addExpense() {
     await fetch('/api/expenses', {
@@ -391,110 +411,6 @@ export default function ExpensesPage() {
     });
   }
 
-  // ── Bulk entry helpers ──────────────────────────────────────────────────────
-
-  // ── Month grid ────────────────────────────────────────────────────────────
-  // Rows are per category for the selected month. Recurring costs are shown but
-  // never edited here: they belong to a series, and rewriting one month's copy
-  // would strip its recurrence. Categories holding several one-off entries are
-  // shown as a read-only sum — collapsing them into a single figure would
-  // destroy the individual records and their descriptions.
-
-  interface MonthRow {
-    category: ExpenseCategory;
-    label: string;
-    recurringTotal: number;
-    oneOffs: Expense[];
-    editable: Expense | null;   // the single entry this row may edit in place
-    readOnlyTotal: number;      // shown when a row cannot be edited safely
-  }
-
-  const monthRows: MonthRow[] = EXPENSE_CATEGORIES.map(({ value, label }) => {
-    const recurring = allExpenses.filter(e =>
-      e.category === value && e.recurring && occursInMonth(e, gridMonth)
-    );
-    const oneOffs = allExpenses.filter(e =>
-      e.category === value && !e.recurring && e.date.startsWith(gridMonth)
-    );
-    return {
-      category: value,
-      label,
-      recurringTotal: recurring.reduce((s, e) => s + e.amount, 0),
-      oneOffs,
-      editable: oneOffs.length <= 1 ? (oneOffs[0] ?? null) : null,
-      readOnlyTotal: oneOffs.reduce((s, e) => s + e.amount, 0),
-    };
-  });
-
-  // Reset the draft whenever the month or underlying data changes
-  const draftKey = `${gridMonth}:${allExpenses.length}`;
-  const [draftKeyRef, setDraftKeyRef] = useState(draftKey);
-  if (draftKeyRef !== draftKey) {
-    setDraftKeyRef(draftKey);
-    setDraft(Object.fromEntries(
-      monthRows.filter(r => r.oneOffs.length <= 1)
-        .map(r => [r.category, r.editable ? String(r.editable.amount) : ''])
-    ));
-  }
-
-  const monthVariableTotal =
-    monthRows.reduce((s, r) => s + r.recurringTotal + r.readOnlyTotal, 0);
-
-  async function saveMonth() {
-    setSaving(true);
-    try {
-      const jobs: Promise<unknown>[] = [];
-      for (const row of monthRows) {
-        if (row.oneOffs.length > 1) continue;      // never touch multi-entry rows
-        const raw = (draft[row.category] ?? '').trim();
-        const value = raw === '' ? null : parseFloat(raw);
-        if (value !== null && !isFinite(value)) continue;
-
-        if (row.editable && value === null) {
-          // cleared → remove that one entry
-          jobs.push(fetch(`/api/expenses/${row.editable.id}`, { method: 'DELETE' }));
-        } else if (row.editable && value !== null && value !== row.editable.amount) {
-          // changed → update in place, keeping description and recurrence
-          jobs.push(fetch(`/api/expenses/${row.editable.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              date: row.editable.date,
-              category: row.editable.category,
-              description: row.editable.description,
-              amount: value,
-              recurring: row.editable.recurring ?? false,
-              recurrenceFrequency: row.editable.recurrenceFrequency,
-              recurrenceEnd: row.editable.recurrenceEnd ?? null,
-            }),
-          }));
-        } else if (!row.editable && value !== null && value > 0) {
-          // new entry for an empty category
-          jobs.push(fetch('/api/expenses', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              date: `${gridMonth}-01`,
-              category: row.category,
-              description: `${MONTHS_SHORT[Number(gridMonth.slice(5, 7)) - 1]} ${row.label.toLowerCase()}`,
-              amount: value,
-            }),
-          }));
-        }
-      }
-      await Promise.all(jobs);
-      await load();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  function shiftMonth(delta: number) {
-    const [y, m] = gridMonth.split('-').map(Number);
-    const d = new Date(y, m - 1 + delta, 1);
-    setGridMonth(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`);
-  }
-
   // Footer totals summarise the table below, so they follow the range filter
   const totalsByCategory = visible.reduce((acc, c) => {
     acc[c.expense.category] = (acc[c.expense.category] ?? 0) + c.expense.amount;
@@ -509,8 +425,11 @@ export default function ExpensesPage() {
       <div className="flex items-center justify-between mb-6 flex-wrap gap-3">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Expenses</h1>
+          {/* Charges, which is what the list below counts: one record billed
+              monthly is many charges, and saying "3 entries" of it was the
+              whole misunderstanding. */}
           <p className="text-slate-500 text-sm mt-1">
-            {visible.length} of {allExpenses.length} entries · {rangeLabel}
+            {visible.length} {visible.length === 1 ? 'charge' : 'charges'} · {rangeLabel}
           </p>
         </div>
         <div className="flex items-center gap-2 flex-wrap">
@@ -518,12 +437,12 @@ export default function ExpensesPage() {
             onClick={() => { setShowAdd(v => !v); setForm(emptyForm()); }}
             className={`flex items-center gap-2 px-3 py-2 rounded-lg text-sm border transition-colors ${showAdd ? 'bg-emerald-600 text-white border-emerald-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}
           >
-            <Plus className="w-4 h-4" /> Add one-off
+            <Plus className="w-4 h-4" /> Add expense
           </button>
         </div>
       </div>
 
-      {/* ── One-off entry (dated, or recurring) ── */}
+      {/* ── The one way in: a cost, and how often it is charged ── */}
       {showAdd && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 mb-6 shadow-sm">
           <h2 className="font-semibold text-slate-800 mb-4">New Expense</h2>
@@ -536,81 +455,6 @@ export default function ExpensesPage() {
           />
         </div>
       )}
-
-      {/* ── Month grid: the primary way to log a month's costs ── */}
-      <div className="bg-white border border-slate-200 rounded-xl shadow-sm mb-6 overflow-hidden">
-        <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100">
-          <div className="flex items-center gap-2">
-            <button onClick={() => shiftMonth(-1)} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title="Previous month">‹</button>
-            <span className="font-semibold text-slate-800 min-w-[9rem] text-center">
-              {MONTHS_LONG[Number(gridMonth.slice(5, 7)) - 1]} {gridMonth.slice(0, 4)}
-            </span>
-            <button onClick={() => shiftMonth(1)} className="p-1.5 rounded hover:bg-slate-100 text-slate-500" title="Next month">›</button>
-          </div>
-          <button
-            onClick={saveMonth}
-            disabled={saving}
-            className="flex items-center gap-2 bg-emerald-600 text-white px-4 py-1.5 rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-60"
-          >
-            <Check className="w-4 h-4" /> {saving ? 'Saving…' : 'Save month'}
-          </button>
-        </div>
-
-        <div className="divide-y divide-slate-50">
-          {monthRows.map(row => {
-            const multi = row.oneOffs.length > 1;
-            const hasRecurring = row.recurringTotal > 0;
-            return (
-              <div key={row.category} className="flex items-center gap-3 px-5 py-2">
-                <span className="text-sm text-slate-700 flex-1 min-w-0 truncate">
-                  {row.label}
-                  {hasRecurring && (
-                    <span className="ml-2 text-[10px] font-semibold px-1.5 py-0.5 rounded text-blue-700">
-                      {fmt(row.recurringTotal)} recurring
-                    </span>
-                  )}
-                  {multi && (
-                    <span className="ml-2 text-[10px] text-slate-400">{row.oneOffs.length} entries — edit below</span>
-                  )}
-                </span>
-                {multi ? (
-                  <span className="text-sm font-medium text-slate-500 w-28 text-right pr-3">{fmt(row.readOnlyTotal)}</span>
-                ) : (
-                  <div className="flex items-center gap-1 w-28">
-                    <span className="text-xs text-slate-400">$</span>
-                    <input
-                      type="number"
-                      value={draft[row.category] ?? ''}
-                      onChange={e => setDraft(d => ({ ...d, [row.category]: e.target.value }))}
-                      className="w-full text-sm border border-slate-200 rounded-lg px-2 py-1 text-right"
-                      placeholder="0"
-                      min="0"
-                    />
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="bg-slate-50 border-t border-slate-200 px-5 py-3 space-y-1">
-          <div className="flex justify-between text-sm">
-            <span className="text-slate-500">Variable expenses</span>
-            <span className="font-medium text-slate-800">{fmt(monthVariableTotal)}</span>
-          </div>
-          <div className="flex justify-between text-sm">
-            <span className="text-slate-500">
-              PITI
-              <a href="/settings" className="ml-1.5 text-xs text-emerald-600 underline">edit in Settings</a>
-            </span>
-            <span className="font-medium text-slate-800">{fmt(pitiMonthly)}</span>
-          </div>
-          <div className="flex justify-between text-sm border-t border-slate-200 pt-1 font-semibold">
-            <span className="text-slate-700">Month total</span>
-            <span className="text-red-700">{fmt(monthVariableTotal + pitiMonthly)}</span>
-          </div>
-        </div>
-      </div>
 
       {/* Date range filter */}
       <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 shadow-sm mb-6 flex flex-col lg:flex-row lg:items-center gap-3">
@@ -757,6 +601,19 @@ export default function ExpensesPage() {
                 <td className="px-4 py-3 text-right text-red-700 text-base">({fmt(grandTotal)})</td>
                 <td />
               </tr>
+              {/* The mortgage is a cost of carrying the property rather than
+                  of running it, so it is named here and left out of the
+                  total above, as it is on the statement. */}
+              {pitiMonthly > 0 && (
+                <tr className="text-xs text-slate-400">
+                  <td colSpan={3} className="px-4 py-2">
+                    Mortgage (PITI), not an operating expense
+                    <a href="/settings" className="ml-1.5 text-emerald-600 underline">edit</a>
+                  </td>
+                  <td className="px-4 py-2 text-right">{fmt(pitiMonthly)}/mo</td>
+                  <td />
+                </tr>
+              )}
             </tfoot>
           )}
         </table>
