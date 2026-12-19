@@ -58,7 +58,10 @@ export default function PacingRing({
         fontSize={size * 0.26} fontWeight={600}
         fill={pct == null ? '#cbd5e1' : '#334155'}
       >
-        {pct == null ? '—' : `${Math.round(pct)}%`}
+        {/* Belt and braces: a share this large should already have been
+            withheld upstream, and if one ever reaches here it is cut to a
+            width the circle can hold rather than drawn through its edge. */}
+        {pct == null ? '—' : pct > 999 ? '999+' : `${Math.round(pct)}%`}
       </text>
     </svg>
   );

@@ -43,8 +43,16 @@ export function pacingStatus(
  */
 export function planShare(actual: number, plan: number | null | undefined): number | null {
   if (plan == null || plan === 0) return null;
-  return (1 + (actual - plan) / Math.abs(plan)) * 100;
+  const share = (1 + (actual - plan) / Math.abs(plan)) * 100;
+  // A plan small enough to make the share absurd is not a plan to measure
+  // against. Cash flow planned at $1 and earning $4,834 is 483,400% of it,
+  // which overflowed the ring and said nothing — the plan figure and the
+  // verdict beside it carry that case instead.
+  return Math.abs(share) > MAX_SHARE_PCT ? null : share;
 }
+
+/** Past this, a percentage of the plan has stopped meaning anything. */
+const MAX_SHARE_PCT = 1000;
 
 /**
  * The same band, read against where the period should be by now rather than

@@ -73,3 +73,25 @@ describe('the status bands themselves', () => {
   it('short-circuits the bands once the goal is reached', () =>
     expect(pacingStatus(-80, { reached: true, label: 'Target met' }).label).toBe('Target met'));
 });
+
+describe('planShare against a plan too small to divide by', () => {
+  it('declines to give a share when the figure dwarfs the plan', () => {
+    // Cash flow planned at $1 and earning $4,834: a real result against a
+    // plan that rounds to nothing, and 483,400% is not how to say it
+    expect(planShare(4834, 1)).toBeNull();
+  });
+
+  it('still gives one at the edge of sense', () => {
+    expect(planShare(1000, 100)).toBe(1000);
+    expect(planShare(1001, 100)).toBeNull();
+  });
+
+  it('declines for a plan dwarfed in the other direction too', () => {
+    expect(planShare(-4834, 1)).toBeNull();
+  });
+
+  it('leaves ordinary shares alone', () => {
+    expect(planShare(70862, 70000)).toBeCloseTo(101.23, 1);
+    expect(planShare(49834, 45001)).toBeCloseTo(110.74, 1);
+  });
+});
