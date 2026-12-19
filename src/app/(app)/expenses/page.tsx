@@ -155,12 +155,14 @@ function emptyForm(): FormState {
   };
 }
 
-function ExpenseForm({ f, onChange, onSave, onCancel, submitLabel = 'Add' }: {
+function ExpenseForm({ f, onChange, onSave, onCancel, submitLabel = 'Add', series = false }: {
   f: FormState;
   onChange: (patch: Partial<FormState>) => void;
   onSave: () => void;
   onCancel: () => void;
   submitLabel?: string;
+  /** Editing a cost that repeats: every charge of it changes together. */
+  series?: boolean;
 }) {
   const [attempted, setAttempted] = useState(false);
   const err = {
@@ -253,7 +255,7 @@ function ExpenseForm({ f, onChange, onSave, onCancel, submitLabel = 'Add' }: {
           </div>
         )}
       </div>
-      <div className="flex items-end gap-2 col-span-2 md:col-span-4">
+      <div className="flex flex-wrap items-end gap-2 col-span-2 md:col-span-4">
         <button onClick={handleSave}
           className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-emerald-700">
           <Check className="w-3.5 h-3.5" /> {submitLabel}
@@ -262,6 +264,11 @@ function ExpenseForm({ f, onChange, onSave, onCancel, submitLabel = 'Add' }: {
           className="flex items-center gap-1.5 border border-slate-200 px-4 py-2 rounded-lg text-sm hover:bg-slate-50">
           <X className="w-3.5 h-3.5" /> Cancel
         </button>
+        {series && (
+          <p className="text-xs text-slate-400 ml-1">
+            This cost repeats — the change applies to every month it is charged in.
+          </p>
+        )}
       </div>
     </div>
   );
@@ -419,6 +426,8 @@ export default function ExpensesPage() {
   const grandTotal = visible.reduce((s, c) => s + c.expense.amount, 0);
 
   const pitiMonthly = settings?.monthlyPITI ?? 0;
+  /** The row the edit form takes the place of. */
+  const editingAt = editId ? visible.findIndex(c => c.expense.id === editId) : -1;
 
   return (
     <div className="max-w-5xl mx-auto">
@@ -534,13 +543,18 @@ export default function ExpensesPage() {
                   )}
                 </td>
               </tr>
-            ) : visible.map((c: Charge) => {
+            ) : visible.map((c: Charge, i: number) => {
               const e = c.expense;
               // A series is one record billed many times, so every charge of
               // it edits and deletes the same thing — and the key has to be
               // the charge, not the record, or React sees nine of one row.
               const key = `${e.id}:${c.date}`;
-              return editId === e.id && !c.repeat ? (
+              // Editing a series opens one form, on the first charge of it in
+              // this window, and its other charges stand down while it is
+              // open: the form edits the record, and nine copies of it — or,
+              // as it was, none at all — is not what the pencil promises.
+              if (editId === e.id && i !== editingAt) return null;
+              return editId === e.id ? (
                 <tr key={key} className="border-b border-slate-100 ">
                   <td colSpan={5} className="px-4 py-3">
                     <ExpenseForm
@@ -549,6 +563,7 @@ export default function ExpensesPage() {
                       onSave={() => saveEdit(e.id)}
                       onCancel={() => setEditId(null)}
                       submitLabel="Update"
+                      series={Boolean(e.recurring)}
                     />
                   </td>
                 </tr>
