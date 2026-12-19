@@ -4,17 +4,18 @@ import { Expense, ExpenseCategory, EXPENSE_CATEGORIES, RecurrenceFrequency, Sett
 import { format } from 'date-fns';
 import { Plus, Pencil, Trash2, Check, X, TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import MonthStepper from '@/components/MonthStepper';
-import { RANGE_PRESETS, presetRange, type RangePreset, monthOf, monthRange } from '@/lib/dateRange';
+import { RANGE_PRESETS, presetRange, type RangePreset, monthOf, monthRange, isoDate } from '@/lib/dateRange';
 import {
-  RECURRENCE_FREQUENCIES, DEFAULT_FREQUENCY, frequencyLabel, occursInMonth, occursInRange,
+  RECURRENCE_FREQUENCIES, DEFAULT_FREQUENCY, chargeableMonths, chargesIn, frequencyLabel,
+  occursInMonth, type Charge,
 } from '@/lib/recurrence';
 import InfoTip from '@/components/InfoTip';
 
 const MONTHS_SHORT = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
-function byCategory(expenses: Expense[]): Record<string, number> {
-  return expenses.reduce((acc, e) => {
+function byCategory(charges: Charge[]): Record<string, number> {
+  return charges.map(c => c.expense).reduce((acc, e) => {
     acc[e.category] = (acc[e.category] ?? 0) + e.amount;
     return acc;
   }, {} as Record<string, number>);
@@ -47,16 +48,16 @@ function AnomalyBadge({ pctChange, inverse = false }: { pctChange: number; inver
 function AnalysisTable({
   current, prior, currentLabel, priorLabel, fmt,
 }: {
-  current: Expense[];
-  prior: Expense[];
+  current: Charge[];
+  prior: Charge[];
   currentLabel: string;
   priorLabel: string;
   fmt: (n: number) => string;
 }) {
   const currBycat = byCategory(current);
   const prevBycat = byCategory(prior);
-  const currTotal = current.reduce((s, e) => s + e.amount, 0);
-  const prevTotal = prior.reduce((s, e) => s + e.amount, 0);
+  const currTotal = current.reduce((s, c) => s + c.expense.amount, 0);
+  const prevTotal = prior.reduce((s, c) => s + c.expense.amount, 0);
 
   const allCats = Array.from(new Set([
     ...Object.keys(currBycat),
@@ -313,15 +314,21 @@ export default function ExpensesPage() {
     setRange(r => ({ ...r, [key]: value }));
   }
 
-  // Year slices the YoY / MoM analysis and bulk entry work against. Derived
-  // rather than stored, so they cannot drift from allExpenses.
-  const expenses = allExpenses.filter(e => e.date.startsWith(String(activeYear)));
-  const prevExpenses = allExpenses.filter(e => e.date.startsWith(String(activeYear - 1)));
+  /** Every month of a year, for the slices the analysis works against. */
+  const monthsOfYear = (y: number) =>
+    Array.from({ length: 12 }, (_, i) => `${y}-${String(i + 1).padStart(2, '0')}`);
 
-  // A recurring cost belongs to the range when one of its occurrences lands in
-  // it: a monthly bill begun in January still shows in a September range, an
-  // annual one only in the month it is actually charged.
-  const visible = allExpenses.filter(e => occursInRange(e, range));
+  // Charges, not records. A recurring cost is one record and many charges, and
+  // every total here is of a period — so counting records said a five-year
+  // commitment entered in April was a single April expense, and nothing at all
+  // in the years after it.
+  const expenses = chargesIn(allExpenses, monthsOfYear(activeYear));
+  const prevExpenses = chargesIn(allExpenses, monthsOfYear(activeYear - 1));
+
+  // A recurring cost appears in the range once for every month it is charged
+  // in: a monthly bill begun in January has nine lines in a September-ending
+  // range, an annual one has the month it actually falls in.
+  const visible = chargesIn(allExpenses, chargeableMonths(range, allExpenses, isoDate(new Date())));
 
   const rangeLabel = preset === 'all'
     ? 'across all dates'
@@ -489,11 +496,11 @@ export default function ExpensesPage() {
   }
 
   // Footer totals summarise the table below, so they follow the range filter
-  const totalsByCategory = visible.reduce((acc, e) => {
-    acc[e.category] = (acc[e.category] ?? 0) + e.amount;
+  const totalsByCategory = visible.reduce((acc, c) => {
+    acc[c.expense.category] = (acc[c.expense.category] ?? 0) + c.expense.amount;
     return acc;
   }, {} as Record<string, number>);
-  const grandTotal = visible.reduce((s, e) => s + e.amount, 0);
+  const grandTotal = visible.reduce((s, c) => s + c.expense.amount, 0);
 
   const pitiMonthly = settings?.monthlyPITI ?? 0;
 
@@ -683,9 +690,14 @@ export default function ExpensesPage() {
                   )}
                 </td>
               </tr>
-            ) : visible.map(e => (
-              editId === e.id ? (
-                <tr key={e.id} className="border-b border-slate-100 ">
+            ) : visible.map((c: Charge) => {
+              const e = c.expense;
+              // A series is one record billed many times, so every charge of
+              // it edits and deletes the same thing — and the key has to be
+              // the charge, not the record, or React sees nine of one row.
+              const key = `${e.id}:${c.date}`;
+              return editId === e.id && !c.repeat ? (
+                <tr key={key} className="border-b border-slate-100 ">
                   <td colSpan={5} className="px-4 py-3">
                     <ExpenseForm
                       f={editForm}
@@ -697,10 +709,10 @@ export default function ExpensesPage() {
                   </td>
                 </tr>
               ) : (
-                <tr key={e.id} className="border-b border-slate-50 hover:bg-slate-50">
-                  <td className="px-4 py-3 text-slate-600">{format(new Date(e.date), 'MMM d, yyyy')}</td>
+                <tr key={key} className="border-b border-slate-50 hover:bg-slate-50">
+                  <td className="px-4 py-3 text-slate-600">{format(new Date(`${c.date}T12:00:00`), 'MMM d, yyyy')}</td>
                   <td className="px-4 py-3 capitalize text-slate-700">
-                    {EXPENSE_CATEGORIES.find(c => c.value === e.category)?.label ?? e.category}
+                    {EXPENSE_CATEGORIES.find(x => x.value === e.category)?.label ?? e.category}
                   </td>
                   <td className="px-4 py-3 text-slate-700">
                     {e.description}
@@ -714,18 +726,20 @@ export default function ExpensesPage() {
                   <td className="px-4 py-3">
                     <div className="flex items-center justify-end gap-1">
                       <button onClick={() => startEdit(e)}
+                        title={c.repeat ? 'Edit the whole series' : undefined}
                         className="p-1.5 rounded hover:bg-slate-100 text-slate-400 hover:text-slate-600">
                         <Pencil className="w-3.5 h-3.5" />
                       </button>
                       <button onClick={() => deleteExpense(e.id)}
+                        title={c.repeat ? 'Delete the whole series' : undefined}
                         className="p-1.5 rounded hover:bg-red-50 text-slate-400 hover:text-red-500">
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </td>
                 </tr>
-              )
-            ))}
+              );
+            })}
           </tbody>
           {expenses.length > 0 && (
             <tfoot>
@@ -765,14 +779,9 @@ export default function ExpensesPage() {
         const prevMonthIdx = thisMonthIdx === 0 ? 11 : thisMonthIdx - 1;
         const prevMonthYear = thisMonthIdx === 0 ? String(parseInt(filterYear) - 1) : filterYear;
 
-        const currMonthExpenses = expenses.filter(e => {
-          const d = new Date(e.date);
-          return d.getFullYear() === parseInt(filterYear) && d.getMonth() === thisMonthIdx;
-        });
-        const priorMonthExpenses = (prevMonthYear === filterYear ? expenses : prevExpenses).filter(e => {
-          const d = new Date(e.date);
-          return d.getFullYear() === parseInt(prevMonthYear) && d.getMonth() === prevMonthIdx;
-        });
+        const monthKey = (y: string, idx: number) => `${y}-${String(idx + 1).padStart(2, '0')}`;
+        const currMonthExpenses = chargesIn(allExpenses, [monthKey(filterYear, thisMonthIdx)]);
+        const priorMonthExpenses = chargesIn(allExpenses, [monthKey(prevMonthYear, prevMonthIdx)]);
 
         return (
           <div className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 mb-6">
