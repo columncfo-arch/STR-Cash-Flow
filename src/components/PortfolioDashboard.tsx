@@ -98,6 +98,9 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const router = useRouter();
   const currentYear = new Date().getFullYear();
   const monthIdx = new Date().getMonth();
+  /** The stretch of time the year stepper and the custom pickers may reach. */
+  const firstYear = currentYear - 3;
+  const lastYear = currentYear + 2;
   const today = new Date().getDate();
   /**
    * The year the portfolio is read over.
@@ -139,8 +142,35 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const offersYtd = year === currentYear && elapsed < 11;
   const period: Period = periodChoice === 'ytd' && !offersYtd ? 'year' : periodChoice;
 
+  /**
+   * Move one end of the custom range, following it to another year if need be.
+   *
+   * The roll-up, the chart and the table are all one year wide — that is the
+   * year the figures are loaded for — so a range cannot straddle two. Rather
+   * than cap the pickers at the year on screen, which left the next year
+   * unreachable from the one control people go to for it, a month in another
+   * year moves the whole page to that year and opens the range out to meet it.
+   */
+  function moveCustomEnd(which: 'from' | 'to', value: string) {
+    if (!value) {
+      if (which === 'from') setCustomFrom('');
+      else setCustomTo('');
+      return;
+    }
+    const y = Math.min(lastYear, Math.max(firstYear, Number(value.slice(0, 4))));
+    const picked = `${y}-${value.slice(5, 7)}`;
+    if (y !== year) {
+      setYear(y);
+      setCustomFrom(which === 'from' ? picked : `${y}-01`);
+      setCustomTo(which === 'to' ? picked : `${y}-12`);
+      return;
+    }
+    if (which === 'from') setCustomFrom(picked);
+    else setCustomTo(picked);
+  }
+
   function stepYear(delta: number) {
-    const next = Math.min(currentYear + 2, Math.max(currentYear - 3, year + delta));
+    const next = Math.min(lastYear, Math.max(firstYear, year + delta));
     setYear(next);
     // Year to date means today, so it cannot survive the move
     if (next !== currentYear && periodChoice === 'ytd') setPeriod('year');
@@ -493,15 +523,15 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
             {period === 'custom' && (
               <div className="flex items-center gap-2 w-full justify-end mt-1">
                 <input
-                  type="month" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-                  min={`${year}-01`} max={`${year}-12`}
+                  type="month" value={customFrom} onChange={e => moveCustomEnd('from', e.target.value)}
+                  min={`${firstYear}-01`} max={`${lastYear}-12`}
                   className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
                   aria-label="From month"
                 />
                 <span className="text-xs text-slate-400">to</span>
                 <input
-                  type="month" value={customTo} onChange={e => setCustomTo(e.target.value)}
-                  min={`${year}-01`} max={`${year}-12`}
+                  type="month" value={customTo} onChange={e => moveCustomEnd('to', e.target.value)}
+                  min={`${firstYear}-01`} max={`${lastYear}-12`}
                   className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
                   aria-label="To month"
                 />

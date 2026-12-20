@@ -26,6 +26,17 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
  * is what a year ahead or behind is read over.
  */
 type Period = 'month' | 'ttm' | 'ytd' | 'year' | 'custom';
+
+/**
+ * How far the page ranges either side of today, in years.
+ *
+ * Back far enough to hold the history a property carries, forward far enough
+ * for next year's calendar and the one after it. One pair of numbers for the
+ * month stepper, the year stepper and the custom pickers, so no two of them
+ * can offer a different stretch of time.
+ */
+const FIRST_YEAR_OFFSET = -3;
+const LAST_YEAR_OFFSET = 2;
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 /**
@@ -253,8 +264,22 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   /** Scopes a call to this property, where one was named. */
   const scoped = (path: string) =>
     propertyId ? `${path}${path.includes('?') ? '&' : '?'}property=${encodeURIComponent(propertyId)}` : path;
-  const [statement, setStatement] = useState<AnnualStatement | null>(null);
-  const [prevStatement, setPrevStatement] = useState<AnnualStatement | null>(null);
+  /**
+   * Every year the page has loaded, by year.
+   *
+   * This used to be two states — the viewed year and the one before it — and
+   * everything that needed a month resolved it positionally. That capped the
+   * custom range at those two years: sitting in 2026 you could not ask for
+   * March 2027, because there was nowhere to put 2027's months. A map takes
+   * any year the page asks for, and the two names below keep reading the way
+   * they always did.
+   *
+   * Keyed by property as well as year, because the same component serves
+   * whichever property its route names: when that changes under it, the year
+   * it wants simply is not in the map yet and nothing of the old unit's is
+   * read while the new one loads.
+   */
+  const [statements, setStatements] = useState<Record<string, AnnualStatement>>({});
   const [settings, setSettings] = useState<Settings | null>(null);
   const [leases, setLeases] = useState<Lease[]>([]);
   const [selectedMonth, setSelectedMonth] = useState<number | null>(null); // 0-indexed
@@ -285,6 +310,9 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const now = new Date();
   const currentYear = now.getFullYear();
   const currentMonthIdx = now.getMonth();
+  /** The stretch of time every picker on the page may reach. */
+  const firstYear = currentYear + FIRST_YEAR_OFFSET;
+  const lastYear = currentYear + LAST_YEAR_OFFSET;
   /**
    * The year on screen, which is not always the year it is.
    *
@@ -307,6 +335,11 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   /** The year on screen has not started: everything in it is booked, not earned. */
   const ahead = year > currentYear;
 
+  const yearKey = (y: number) => `${propertyId ?? ''}:${y}`;
+  /** The viewed year, and the one before it, as the page has always read them. */
+  const statement = statements[yearKey(year)] ?? null;
+  const prevStatement = statements[yearKey(year - 1)] ?? null;
+
   /**
    * Move a year, keeping the window sensible.
    *
@@ -315,7 +348,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    * onto it restores the trailing year, which is what the page opens on.
    */
   function stepYear(delta: number) {
-    const next = Math.min(currentYear + 2, Math.max(currentYear - 3, year + delta));
+    const next = Math.min(lastYear, Math.max(firstYear, year + delta));
     setYear(next);
     if (next !== currentYear && (period === 'ytd' || period === 'ttm')) setPeriod('year');
     if (next === currentYear && period === 'year') setPeriod('ttm');
@@ -335,16 +368,47 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    */
   const [viewMonthIdx, setViewMonthIdx] = useState(now.getMonth());
 
+  /**
+   * Years the custom range reaches, clamped to what the page will load.
+   *
+   * The pickers are bounded to the same years, so this only ever has to catch
+   * a value typed in by hand.
+   */
+  const customYears: number[] = [];
+  if (customFrom && customTo && customFrom <= customTo) {
+    const from = Math.max(firstYear, Number(customFrom.slice(0, 4)));
+    const to = Math.min(lastYear, Number(customTo.slice(0, 4)));
+    for (let y = from; y <= to; y++) customYears.push(y);
+  }
+  /**
+   * Every year the page needs loaded, as a stable string.
+   *
+   * The viewed year and the one before it are always wanted — the trailing
+   * twelve months reach back into it and so does every prior-year comparison —
+   * plus whatever a custom range spans. Sorted and deduped so the fetch below
+   * only runs again when the set itself changes.
+   */
+  const yearsKey = [...new Set([year - 1, year, ...customYears])].sort((a, b) => a - b).join(',');
+
   useEffect(() => {
-    fetch(scoped('/api/income-statement?year=' + year))
-      .then(r => r.json())
-      .then(d => setStatement(d.statement));
-    fetch(scoped('/api/income-statement?year=' + (year - 1))).then(r => r.json()).then(d => setPrevStatement(d.statement));
+    for (const y of yearsKey.split(',').map(Number)) {
+      fetch(scoped('/api/income-statement?year=' + y))
+        .then(r => r.json())
+        .then(d => {
+          if (d.statement) setStatements(prev => ({ ...prev, [yearKey(y)]: d.statement }));
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propertyId, yearsKey]);
+
+  // Neither of these is a year's worth of anything, so they load once
+  useEffect(() => {
     fetch(scoped('/api/settings')).then(r => r.json()).then(setSettings);
     // A unit let nightly has none, and then nothing below it draws anything
     fetch(scoped('/api/leases')).then(r => r.json()).then(d => setLeases(d.leases ?? [])).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId, year]);
+  }, [propertyId]);
 
 
   const fmt = (n: number) =>
@@ -377,10 +441,6 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   // P&L table uses completed months only — the only period where revenue and expenses are both fully settled
 
   // Aggregate YTD byPlatform for the platform table
-
-  // Selected month data
-  const selMonth: MonthlyStatement | null = (selectedMonth !== null && statement) ? statement.months[selectedMonth] : null;
-  const selAvgStay = selMonth && selMonth.bookings.filter(b => b.income > 0).length > 0 ? selMonth.totalNights / selMonth.bookings.filter(b => b.income > 0).length : null;
 
   const growthPct = settings?.forecastGrowthByYear?.[String(year)] ?? settings?.forecastGrowthPct ?? 0;
   const growthFactor = growthPct / 100;
@@ -622,8 +682,10 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
       });
     }
     if (!customFrom || !customTo || customFrom > customTo) return [];
+    // Any year the range names, not just the two that happen to be on screen:
+    // a window can start in one year and end in another well clear of it.
     const out: { year: number; mi: number }[] = [];
-    for (const y of [year - 1, year]) {
+    for (const y of customYears) {
       for (let mi = 0; mi < 12; mi++) {
         const key = `${y}-${String(mi + 1).padStart(2, '0')}`;
         if (key >= customFrom && key <= customTo) out.push({ year: y, mi });
@@ -643,7 +705,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    */
   const spanOf = (p: Period) => monthsFor(p).map(m => `${m.year}-${m.mi}`).join(',');
   const periodChoices: { id: Period; label: string }[] = (() => {
-    if (year !== currentYear) return [{ id: 'month', label: 'Month' }, { id: 'year', label: 'Full Year' }];
+    // Year to date and the trailing twelve months both mean today, so they are
+    // meaningless on any other year. A custom range is not: it names its own
+    // months and reaches wherever the pickers do.
+    if (year !== currentYear) {
+      return [{ id: 'month', label: 'Month' }, { id: 'year', label: 'Full Year' }, { id: 'custom', label: 'Custom' }];
+    }
     const yearSpan = spanOf('year');
     const ytdSpan = spanOf('ytd');
     const out: { id: Period; label: string }[] = [{ id: 'month', label: 'Month' }];
@@ -657,8 +724,31 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
 
   const periodMonths: { year: number; mi: number }[] = monthsFor(period);
 
-  const monthsOfYear = (y: number) => (y === year ? statement?.months : prevStatement?.months);
+  const monthsOfYear = (y: number) => statements[yearKey(y)]?.months;
   const monthStmt = ({ year: y, mi }: { year: number; mi: number }) => monthsOfYear(y)?.[mi];
+
+  /**
+   * The months the chart draws.
+   *
+   * A custom window names its own months and may now leave the year it was
+   * opened from, so the chart follows it rather than drawing a year the tiles
+   * above are no longer reporting. Every other window is read against the
+   * whole of the year on screen, which is the context those windows sit in.
+   */
+  const chartMonths: { year: number; mi: number }[] = period === 'custom'
+    ? periodMonths
+    : Array.from({ length: 12 }, (_, i) => ({ year, mi: i }));
+  /** A window across a year boundary needs the year on each label to read. */
+  const chartSpansYears = chartMonths.length > 0 && chartMonths[0].year !== chartMonths[chartMonths.length - 1].year;
+  /** What the category axis calls a month, which is what everything on the chart is keyed on. */
+  const chartLabel = (m: { year: number; mi: number }) =>
+    chartSpansYears ? `${MONTHS[m.mi]} '${String(m.year).slice(2)}` : MONTHS[m.mi];
+
+  // Selected month data. The chart hands back a position in what it drew, so
+  // it is resolved against that and not against the year on screen.
+  const selChartMonth = selectedMonth !== null ? chartMonths[selectedMonth] ?? null : null;
+  const selMonth: MonthlyStatement | null = selChartMonth ? monthStmt(selChartMonth) ?? null : null;
+  const selAvgStay = selMonth && selMonth.bookings.filter(b => b.income > 0).length > 0 ? selMonth.totalNights / selMonth.bookings.filter(b => b.income > 0).length : null;
 
   const ttmFirst = periodMonths[0];
   const periodLabel = period === 'month' ? `${MONTHS_LONG[viewMonthIdx]} ${year}`
@@ -670,12 +760,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     : period === 'year' ? `${year}`
     : customFrom && customTo ? `${customFrom} to ${customTo}` : 'custom range';
 
-  // What a layer is held to for one month. Only current-year months carry a
-  // plan; a closed prior-year month is its own baseline, so a custom range
-  // reaching back into one takes no variance from it.
+  // What a layer is held to for one month. Only the viewed year carries a
+  // plan; a month outside it is its own baseline, so a custom range reaching
+  // into another year takes no variance from those months.
   const monthPlan = (key: MetricKey, m: { year: number; mi: number }) => {
     if (m.year === year) return monthlyPlans[key][m.mi] ?? 0;
-    if (key === 'grossRevenue') return effectivePriorMonthly?.[m.mi] ?? 0;
+    if (key === 'grossRevenue' && m.year === year - 1) return effectivePriorMonthly?.[m.mi] ?? 0;
     return monthStmt(m)?.[key] ?? 0;
   };
 
@@ -845,17 +935,19 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    * Months not yet reached are drawn grey: those bars are what is already on
    * the books, not what was earned.
    */
-  const monthChartData: MonthDatum[] = statement?.months.map((m, i) => ({
-    name: MONTHS[i],
-    actual: m[metric],
-    target: monthlyPlans[metric][i] ?? null,
-    isCurrent: year === currentYear && i === currentMonthIdx,
+  const monthChartData: MonthDatum[] = chartMonths.map(m => ({
+    name: chartLabel(m),
+    actual: monthStmt(m)?.[metric] ?? 0,
+    // Only the year on screen carries a plan; a month outside it is held to
+    // itself, which is what the tiles do with those months too.
+    target: m.year === year ? monthlyPlans[metric][m.mi] ?? null : monthPlan(metric, m),
+    isCurrent: m.year === currentYear && m.mi === currentMonthIdx,
     // Grey from the month in progress onward. Those months are still selling,
     // so a bar under the line is revenue left to sell rather than revenue
     // missed — which is how the months past today were already drawn, and now
     // how the one in progress is too.
-    isForecast: year > currentYear || (year === currentYear && i >= elapsed),
-  })) ?? [];
+    isForecast: m.year > currentYear || (m.year === currentYear && m.mi >= elapsed),
+  }));
 
   /**
    * The lease dates falling in this year, against the months they fall in.
@@ -865,16 +957,18 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    * one, because that is when the unit really empties.
    */
   const chartMilestones: ChartMilestone[] = leases.flatMap(l => {
-    const inYear = (d: string | null | undefined) => Boolean(d?.startsWith(String(year)));
-    const at = (date: string, kind: 'notice' | 'end') => ({
-      month: MONTHS[Number(date.slice(5, 7)) - 1],
-      kind,
-      label: `${kind === 'notice' ? 'Notice due' : 'Ends'} ${date} · ${l.tenantName}`,
-    });
-    const end = effectiveEnd(l);
+    // Against the months drawn, not against the year: a custom window can
+    // leave the year, and a dot on a month the chart is not showing lands
+    // nowhere.
+    const at = (date: string | null | undefined, kind: 'notice' | 'end') => {
+      if (!date) return [];
+      const m = { year: Number(date.slice(0, 4)), mi: Number(date.slice(5, 7)) - 1 };
+      if (!chartMonths.some(c => c.year === m.year && c.mi === m.mi)) return [];
+      return [{ month: chartLabel(m), kind, label: `${kind === 'notice' ? 'Notice due' : 'Ends'} ${date} · ${l.tenantName}` }];
+    };
     return [
-      ...(!l.terminatedOn && inYear(l.renewalNoticeDate) ? [at(l.renewalNoticeDate!, 'notice')] : []),
-      ...(inYear(end) ? [at(end!, 'end')] : []),
+      ...(l.terminatedOn ? [] : at(l.renewalNoticeDate, 'notice')),
+      ...at(effectiveEnd(l), 'end'),
     ];
   });
 
@@ -971,7 +1065,15 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
             {periodChoices.map(({ id, label }) => (
               <button
                 key={id}
-                onClick={() => setPeriod(id)}
+                onClick={() => {
+                  // An empty custom range reports nothing, so it opens on the
+                  // year being viewed and is narrowed from there
+                  if (id === 'custom' && !customFrom && !customTo) {
+                    setCustomFrom(`${year}-01`);
+                    setCustomTo(`${year}-12`);
+                  }
+                  setPeriod(id);
+                }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${
                   period === id
                     ? 'bg-emerald-600 text-white'
@@ -991,10 +1093,10 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                     setYear(Number(m.slice(0, 4)));
                     setViewMonthIdx(Number(m.slice(5, 7)) - 1);
                   }}
-                  min={`${currentYear - 3}-01`}
+                  min={`${firstYear}-01`}
                   // Forward past today is allowed here, unlike the list pages:
                   // a month ahead holds confirmed bookings worth looking at.
-                  max={`${currentYear + 2}-12`}
+                  max={`${lastYear}-12`}
                 />
               </div>
             )}
@@ -1003,14 +1105,14 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
             <div className="flex items-center gap-2 sm:ml-auto">
               <input
                 type="month" value={customFrom} onChange={e => setCustomFrom(e.target.value)}
-                min={`${year - 1}-01`} max={`${year}-12`}
+                min={`${firstYear}-01`} max={`${lastYear}-12`}
                 className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
                 aria-label="From month"
               />
               <span className="text-xs text-slate-400">to</span>
               <input
                 type="month" value={customTo} onChange={e => setCustomTo(e.target.value)}
-                min={`${year - 1}-01`} max={`${year}-12`}
+                min={`${firstYear}-01`} max={`${lastYear}-12`}
                 className="text-sm border border-slate-200 rounded-lg px-2.5 py-1.5 text-slate-700"
                 aria-label="To month"
               />
@@ -1575,7 +1677,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
           {/* Header with clear button */}
           <div className="flex items-center justify-between">
             <h2 className="text-lg font-semibold text-slate-800">
-              {MONTHS_LONG[selectedMonth!]} {year}
+              {MONTHS_LONG[selChartMonth!.mi]} {selChartMonth!.year}
             </h2>
             <button
               onClick={() => setSelectedMonth(null)}
