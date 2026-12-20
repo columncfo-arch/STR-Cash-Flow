@@ -20,7 +20,7 @@ export type PlanKey = 'grossRevenue' | 'netRevenue' | 'operatingIncome' | 'netIn
 export const PLAN_LAYERS: { key: PlanKey; label: string; tip: string; color: string }[] = [
   { key: 'grossRevenue', label: 'Gross Revenue', color: '#10b981', tip: 'Everything guests and tenants pay, before any deduction.' },
   { key: 'netRevenue', label: 'Net Revenue', color: '#0ea5e9', tip: 'After platform fees, platform-remitted tax and refunds. Rent carries none of these.' },
-  { key: 'operatingIncome', label: 'NOI', color: '#8b5cf6', tip: 'Net revenue less operating expenses, before the mortgage. Capital spend is excluded.' },
+  { key: 'operatingIncome', label: 'NOI', color: '#8b5cf6', tip: 'Net revenue less operating expenses, including the property tax and insurance paid inside the mortgage — what the property earns before anything goes to a lender. Capital spend is excluded.' },
   { key: 'netIncome', label: 'Cash Flow', color: '#6366f1', tip: 'After every cost including the whole mortgage payment.' },
 ];
 

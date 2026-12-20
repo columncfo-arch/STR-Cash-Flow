@@ -20,6 +20,17 @@ export interface PitiSplit {
    * insurance, and any PMI, HOA or escrow folded into it. Genuine costs.
    */
   taxesInsurance: number;
+  /**
+   * The part of `taxesInsurance` the owner actually told us about: the
+   * property tax and insurance entered on the property, capped at the
+   * payment. Zero where neither has been entered.
+   *
+   * Separate from `taxesInsurance`, which falls back to the whole payment
+   * when the loan cannot be split — a useful thing to show, and a disastrous
+   * thing to subtract inside NOI, where it would charge the entire mortgage
+   * as an operating cost.
+   */
+  stated: number;
   /** False when the loan details needed to separate interest from principal are missing. */
   derived: boolean;
 }
@@ -67,7 +78,7 @@ export function monthlyPrincipalAndInterest(settings: Settings | null): number |
  */
 export function splitPiti(settings: Settings | null): PitiSplit {
   const piti = settings?.monthlyPITI ?? 0;
-  if (piti <= 0) return { interest: 0, principal: 0, taxesInsurance: 0, derived: false };
+  if (piti <= 0) return { interest: 0, principal: 0, taxesInsurance: 0, stated: 0, derived: false };
 
   const stated = (settings?.monthlyPropertyTax ?? 0) + (settings?.monthlyInsurance ?? 0);
   const balance = settings?.loanBalance ?? 0;
@@ -81,6 +92,7 @@ export function splitPiti(settings: Settings | null): PitiSplit {
       interest: 0,
       principal: 0,
       taxesInsurance: Math.min(stated, piti) || piti,
+      stated: Math.min(stated, piti),
       derived: false,
     };
   }
@@ -100,6 +112,9 @@ export function splitPiti(settings: Settings | null): PitiSplit {
     // Whatever the loan does not account for is tax and insurance, so the three
     // parts still sum to the payment
     taxesInsurance: piti - interest - principal,
+    // Only what was actually entered counts as escrow for NOI. The remainder
+    // of the payment is the loan's, and belongs below NOI with it.
+    stated: taxesInsurance,
     derived: true,
   };
 }

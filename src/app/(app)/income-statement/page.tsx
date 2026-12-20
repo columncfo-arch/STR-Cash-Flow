@@ -74,6 +74,7 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
   let fastPayFees = 0;
   let taxRemitted = 0;
   let ownerTaxes = 0;
+  let escrow = 0;
   let capitalExpenses = 0;
   const expensesByCategory = { cleaning: 0, electric: 0, water: 0, internet: 0, yard_care: 0, supplies: 0, refund: 0, maintenance: 0, capex: 0, other: 0 };
 
@@ -86,6 +87,7 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
     fastPayFees += m.fastPayFees;
     taxRemitted += m.taxRemitted;
     ownerTaxes += m.ownerTaxes;
+    escrow += m.escrow;
     capitalExpenses += m.capitalExpenses;
     refunds += m.refunds;
     totalOperatingExpenses += m.totalOperatingExpenses;
@@ -103,16 +105,20 @@ function sumMonths(months: MonthlyStatement[]): PnLSummary & { totalNights: numb
     }
   }
 
+  // The same arithmetic buildPnL does, over a slice of months. Property tax
+  // and insurance are operating costs and sit above operating income; only
+  // what is left of the payment comes off below it, so cash flow still nets
+  // the whole payment exactly once.
   const netRevenue = grossRevenue - platformFees - fastPayFees - taxRemitted - refunds;
-  const operatingIncome = netRevenue - totalOperatingExpenses;
+  const operatingIncome = netRevenue - totalOperatingExpenses - escrow;
   // Profit after what the property costs to carry; cash flow after the principal
   // repayment on top, which is equity rather than an expense
-  const netProfit = operatingIncome - mortgageInterest - mortgageTaxesInsurance;
-  const netIncome = operatingIncome - piti;
+  const netProfit = operatingIncome - mortgageInterest - (mortgageTaxesInsurance - escrow);
+  const netIncome = operatingIncome - (piti - escrow);
 
   return {
     grossRevenue, leaseRevenue, platformFees, fastPayFees, taxRemitted, refunds, netRevenue,
-    expensesByCategory, ownerTaxes, capitalExpenses, totalOperatingExpenses,
+    expensesByCategory, ownerTaxes, escrow, capitalExpenses, totalOperatingExpenses,
     operatingIncome, piti,
     mortgageInterest, mortgagePrincipal, mortgageTaxesInsurance,
     netProfit, netIncome,
@@ -329,7 +335,14 @@ export default function IncomeStatementPage() {
                     <Row key={key} label={l} pick={p => p.expensesByCategory[key]} indent negative />
                   ))}
                   {total.ownerTaxes > 0 && <Row label="Lodging Tax (Owner Remits)" pick={p => p.ownerTaxes} indent negative />}
-                  <Row label="Total Operating Expenses" pick={p => p.totalOperatingExpenses} bold separator negative />
+                  {/* Paid inside the mortgage payment, but a cost of owning
+                      the place rather than of borrowing against it — so it
+                      is charged here, above NOI, and the payment below is
+                      lighter by the same amount. */}
+                  {total.escrow > 0 && (
+                    <Row label="Property Tax & Insurance" pick={p => p.escrow} indent negative />
+                  )}
+                  <Row label="Total Operating Expenses" pick={p => p.totalOperatingExpenses + p.escrow} bold separator negative />
                 </>
               )}
 
@@ -344,10 +357,23 @@ export default function IncomeStatementPage() {
                   {splitDerived ? (
                     <>
                       <Row label={`Mortgage Interest (${monthCount} mo)`} pick={p => p.mortgageInterest} indent negative />
-                      <Row label={`Taxes, Insurance & Escrow (${monthCount} mo)`} pick={p => p.mortgageTaxesInsurance} indent negative />
+                      {/* Whatever the loan and the named escrow do not
+                          account for: PMI, an association fee, a shortfall.
+                          Zero on a payment that decomposes exactly. */}
+                      {total.mortgageTaxesInsurance - total.escrow > 0.5 && (
+                        <Row
+                          label={`Rest of the payment (${monthCount} mo)`}
+                          pick={p => p.mortgageTaxesInsurance - p.escrow}
+                          indent negative
+                        />
+                      )}
                     </>
                   ) : (
-                    <Row label={`PITI (${monthCount} mo)`} pick={p => p.piti} indent negative />
+                    <Row
+                      label={`${total.escrow > 0 ? 'Mortgage, less tax & insurance' : 'PITI'} (${monthCount} mo)`}
+                      pick={p => p.piti - p.escrow}
+                      indent negative
+                    />
                   )}
                 </>
               )}

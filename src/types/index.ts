@@ -206,7 +206,7 @@ export interface ForecastOverride {
 export interface PropertyPlan {
   grossRevenue?: number;
   netRevenue?: number;
-  /** NOI: before the mortgage, and outside capital spend. */
+  /** NOI: after tax and insurance, before the loan, outside capital spend. */
   operatingIncome?: number;
   /** Cash flow: after the whole mortgage payment. */
   netIncome?: number;
@@ -320,6 +320,20 @@ export interface PnLSummary {
   netRevenue: number;
   expensesByCategory: Record<ExpenseCategory, number>;
   ownerTaxes: number;        // lodging tax owner must remit directly (VRBO)
+  /**
+   * Property tax and insurance for the period, as an operating cost.
+   *
+   * They are normally paid inside the mortgage payment, which is why they
+   * were once struck below NOI along with it — leaving an NOI that ignored
+   * two of the largest costs of owning the place. Only what has actually
+   * been entered counts; a payment that cannot be split contributes nothing
+   * here rather than charging the whole mortgage against NOI.
+   *
+   * Counted inside `totalOperatingExpenses`'s effect on `operatingIncome`
+   * but reported on its own, because it is paid to a lender's escrow rather
+   * than to a supplier.
+   */
+  escrow: number;
   /**
    * Money spent on the asset rather than on running it — a roof, an HVAC, a
    * renovation. Deliberately outside operating expenses, and so outside NOI:

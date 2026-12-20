@@ -44,7 +44,7 @@ function buildPnL(
   monthlyPITI: number,
   months: number,
   cleaningCostPerBooking: number = 0,
-  pitiSplit: PitiSplit = { interest: 0, principal: 0, taxesInsurance: monthlyPITI, derived: false },
+  pitiSplit: PitiSplit = { interest: 0, principal: 0, taxesInsurance: monthlyPITI, stated: 0, derived: false },
   leaseRevenue: number = 0,
 ): PnLSummary {
   // Rent joins gross revenue and carries no platform fee and no
@@ -85,16 +85,40 @@ function buildPnL(
     expensesByCategory.other +
     ownerTaxes;
 
-  const operatingIncome = netRevenue - totalOperatingExpenses;
   const piti = monthlyPITI * months;
   // The costs of carrying the property, separated from the principal repayment,
   // which is equity rather than an expense
   const mortgageInterest = pitiSplit.interest * months;
   const mortgagePrincipal = pitiSplit.principal * months;
   const mortgageTaxesInsurance = pitiSplit.taxesInsurance * months;
-  const netProfit = operatingIncome - mortgageInterest - mortgageTaxesInsurance;
-  // Unchanged: what leaves the bank once the whole payment is made
-  const netIncome = operatingIncome - piti;
+  /**
+   * Property tax and insurance, which are operating costs wherever they are
+   * paid from.
+   *
+   * They are usually paid inside the mortgage payment, and this used to put
+   * the whole payment below NOI — so NOI was struck before tax and insurance
+   * and read 20-30% high on a typical unit, with every cap rate built on it
+   * flattered to match. Only what the owner has actually entered counts: the
+   * rest of the payment is the loan's, and a payment that cannot be split
+   * leaves NOI exactly where it was rather than charging the mortgage as an
+   * operating cost.
+   */
+  const escrow = pitiSplit.stated * months;
+  const operatingIncome = netRevenue - totalOperatingExpenses - escrow;
+  /**
+   * Profit after the costs of carrying the property, before the principal
+   * repayment — which is equity, not a cost.
+   *
+   * Tax and insurance are inside operating income now, so only what is left
+   * of the payment beyond them comes off here. Where the loan cannot be
+   * split that remainder is the rest of the payment, and this equals cash
+   * flow: with no way to tell principal from interest there is no equity
+   * figure to add back.
+   */
+  const netProfit = operatingIncome - mortgageInterest - (mortgageTaxesInsurance - escrow);
+  // Unchanged, and deliberately so: what leaves the bank once the whole
+  // payment is made. Moving tax and insurance above NOI nets out here.
+  const netIncome = operatingIncome - (piti - escrow);
 
   return {
     grossRevenue,
@@ -106,6 +130,7 @@ function buildPnL(
     netRevenue,
     expensesByCategory,
     ownerTaxes,
+    escrow,
     capitalExpenses,
     totalOperatingExpenses,
     operatingIncome,

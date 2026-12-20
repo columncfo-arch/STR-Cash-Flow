@@ -60,7 +60,7 @@ const METRICS = [
     key: 'operatingIncome',
     label: 'Net Operating Income',
     color: '#8b5cf6',
-    tip: 'Net revenue less operating expenses, before the mortgage — what the property earns as a business.',
+    tip: 'Net revenue less operating expenses, including the property tax and insurance paid inside the mortgage — what the property earns before anything goes to a lender. Capital spend is excluded.',
     breakeven: true,
   },
   {
