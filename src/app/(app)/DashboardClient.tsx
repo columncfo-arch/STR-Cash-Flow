@@ -17,6 +17,15 @@ import { effectiveEnd } from '@/lib/lease';
 import { daysBetween } from '@/lib/pickup';
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * The windows a year can be read over.
+ *
+ * `ytd` and `ttm` are both anchored to today, so neither means anything in a
+ * year we are not in; `year` is the whole of whichever year is on screen and
+ * is what a year ahead or behind is read over.
+ */
+type Period = 'month' | 'ttm' | 'ytd' | 'year' | 'custom';
 const MONTHS_LONG = ['January','February','March','April','May','June','July','August','September','October','November','December'];
 
 /**
@@ -255,7 +264,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   // trend from and a year to date keeps resetting every January, shrinking to
   // one month just as the comparison gets interesting. Twelve whole months
   // ending with this one is the same width all year round.
-  const [period, setPeriod] = useState<'month' | 'ttm' | 'ytd' | 'custom'>('ttm');
+  const [period, setPeriod] = useState<Period>('ttm');
   // Which layer of the money the chart reports. The tiles above it are the filter.
   const [metric, setMetric] = useState<MetricKey>('grossRevenue');
   const [customFrom, setCustomFrom] = useState('');
@@ -274,8 +283,47 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const seasonalitySaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const now = new Date();
-  const year = now.getFullYear();
+  const currentYear = now.getFullYear();
   const currentMonthIdx = now.getMonth();
+  /**
+   * The year on screen, which is not always the year it is.
+   *
+   * Next year's calendar already holds bookings, and until now there was no
+   * way to look at them: every figure on the page was built for the current
+   * year and the month stepper stopped at its December. `currentYear` and
+   * `currentMonthIdx` stay what they were — today — because the pacing
+   * machinery is built on them; `year` is the window being reported.
+   */
+  const [year, setYear] = useState(currentYear);
+  /**
+   * Months of the viewed year that have closed.
+   *
+   * A year behind us is wholly closed, a year ahead of us wholly open, and
+   * the one we are in is closed as far as today. Everything that asks "how
+   * far through this year are we" asks this rather than today's month, which
+   * only answers for the current year.
+   */
+  const elapsed = year < currentYear ? 12 : year > currentYear ? 0 : currentMonthIdx;
+  /** The year on screen has not started: everything in it is booked, not earned. */
+  const ahead = year > currentYear;
+
+  /**
+   * Move a year, keeping the window sensible.
+   *
+   * Year to date and the trailing twelve months mean today, so stepping off
+   * the current year lands on the whole of the one arrived at; stepping back
+   * onto it restores the trailing year, which is what the page opens on.
+   */
+  function stepYear(delta: number) {
+    const next = Math.min(currentYear + 2, Math.max(currentYear - 3, year + delta));
+    setYear(next);
+    if (next !== currentYear && (period === 'ytd' || period === 'ttm')) setPeriod('year');
+    if (next === currentYear && period === 'year') setPeriod('ttm');
+    // January of a year nobody has lived yet beats whatever month today is
+    if (next > currentYear) setViewMonthIdx(0);
+    else if (next < currentYear) setViewMonthIdx(11);
+    else setViewMonthIdx(currentMonthIdx);
+  }
   /**
    * The month on screen, which is not always the month it is.
    *
@@ -296,7 +344,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     // A unit let nightly has none, and then nothing below it draws anything
     fetch(scoped('/api/leases')).then(r => r.json()).then(d => setLeases(d.leases ?? [])).catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [propertyId]);
+  }, [propertyId, year]);
 
 
   const fmt = (n: number) =>
@@ -304,10 +352,11 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
 
   // YTD stats — tile and pacing metrics filter the current month to check-ins on
   // or before today.
-  const todayStr = `${year}-${String(currentMonthIdx + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  const completedMonths = statement?.months.slice(0, currentMonthIdx) ?? [];
+  const todayStr = `${currentYear}-${String(currentMonthIdx + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  const completedMonths = statement?.months.slice(0, elapsed) ?? [];
 
-  const curMonthStmt = statement?.months[currentMonthIdx] ?? null;
+  // The month in progress, which only exists in the year we are in
+  const curMonthStmt = year === currentYear ? statement?.months[currentMonthIdx] ?? null : null;
   const curActualBookings = curMonthStmt?.bookings.filter(b => b.checkIn <= todayStr) ?? [];
   const curActualGross = curActualBookings.reduce((s, b) => s + b.income, 0);
   const curActualNights = curActualBookings.reduce((s, b) => s + b.nights, 0);
@@ -316,7 +365,9 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const ytdGross = completedMonths.reduce((s, m) => s + m.grossRevenue, 0) + curActualGross;
   // Net income: completed months only — mixing partial-month revenue with full-month expenses/PITI is misleading
   const ytdNetIncome = completedMonths.reduce((s, m) => s + m.netIncome, 0);
-  const daysInCurMonth = new Date(year, currentMonthIdx + 1, 0).getDate();
+  const daysInCurMonth = new Date(currentYear, currentMonthIdx + 1, 0).getDate();
+  /** Days in the month being displayed, which is what the day chart lays out. */
+  const daysInViewMonth = new Date(year, viewMonthIdx + 1, 0).getDate();
   const curMonthPartialOccupancy = curActualNights / daysInCurMonth;
   const occupancyMonthCount = completedMonths.length + (curMonthStmt ? 1 : 0);
   const ytdOccupancy = occupancyMonthCount > 0
@@ -558,7 +609,8 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   // monthly, so a day picker would imply precision the data does not have.
   const periodMonths: { year: number; mi: number }[] = (() => {
     if (period === 'month') return [{ year, mi: viewMonthIdx }];
-    if (period === 'ytd') return Array.from({ length: currentMonthIdx + 1 }, (_, i) => ({ year, mi: i }));
+    if (period === 'year') return Array.from({ length: 12 }, (_, i) => ({ year, mi: i }));
+    if (period === 'ytd') return Array.from({ length: elapsed + 1 }, (_, i) => ({ year, mi: i }));
     // Twelve whole months ending with the one in progress, so it reaches back
     // into last year for all but December.
     if (period === 'ttm') {
@@ -584,12 +636,13 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const monthStmt = ({ year: y, mi }: { year: number; mi: number }) => monthsOfYear(y)?.[mi];
 
   const ttmFirst = periodMonths[0];
-  const periodLabel = period === 'month' ? MONTHS_LONG[viewMonthIdx]
+  const periodLabel = period === 'month' ? `${MONTHS_LONG[viewMonthIdx]} ${year}`
     : period === 'ttm'
       ? ttmFirst
         ? `${MONTHS[ttmFirst.mi]} ${ttmFirst.year} – ${MONTHS[currentMonthIdx]} ${year}`
         : 'trailing 12 months'
     : period === 'ytd' ? `${year} to date`
+    : period === 'year' ? `${year}`
     : customFrom && customTo ? `${customFrom} to ${customTo}` : 'custom range';
 
   // What a layer is held to for one month. Only current-year months carry a
@@ -699,12 +752,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
         : metric === 'operatingIncome' ? m.refunds + m.totalOperatingExpenses
         : m.refunds + m.totalOperatingExpenses + m.piti;
 
-    const byDay = new Array<number>(daysInCurMonth).fill(0);
-    const grossByDay = new Array<number>(daysInCurMonth).fill(0);
+    const byDay = new Array<number>(daysInViewMonth).fill(0);
+    const grossByDay = new Array<number>(daysInViewMonth).fill(0);
     for (const b of m.bookings) {
       // Slice the day out of YYYY-MM-DD; Date would shift it across timezones
       const d = Number(b.checkIn.slice(8, 10));
-      if (d < 1 || d > daysInCurMonth) continue;
+      if (d < 1 || d > daysInViewMonth) continue;
       grossByDay[d - 1] += b.income;
       byDay[d - 1] += metric === 'grossRevenue'
         ? b.income
@@ -712,9 +765,9 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
           - (b.taxRemitted ?? 0) - (b.taxWithheld ?? 0);
     }
 
-    const isLiveMonth = now.getFullYear() === year && now.getMonth() === currentMonthIdx;
+    const isLiveMonth = year === currentYear && viewMonthIdx === currentMonthIdx;
     return runningFrom(
-      -committed, byDay, isLiveMonth ? now.getDate() : daysInCurMonth,
+      -committed, byDay, isLiveMonth ? now.getDate() : daysInViewMonth,
       // On the gross chart this would be the same line drawn twice
       metric === 'grossRevenue' ? undefined : grossByDay,
     );
@@ -771,12 +824,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     name: MONTHS[i],
     actual: m[metric],
     target: monthlyPlans[metric][i] ?? null,
-    isCurrent: i === currentMonthIdx,
+    isCurrent: year === currentYear && i === currentMonthIdx,
     // Grey from the month in progress onward. Those months are still selling,
     // so a bar under the line is revenue left to sell rather than revenue
     // missed — which is how the months past today were already drawn, and now
     // how the one in progress is too.
-    isForecast: i >= currentMonthIdx,
+    isForecast: year > currentYear || (year === currentYear && i >= elapsed),
   })) ?? [];
 
   /**
@@ -801,7 +854,14 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   });
 
 
-  const hasData = ytdGross > 0;
+  /**
+   * Is there anything to show for the year on screen?
+   *
+   * Earned-to-date was the test, which is nothing at all in a year that has
+   * not started — so a year ahead holding next summer's bookings reported
+   * "No data yet. Import your earnings CSV" over the top of them.
+   */
+  const hasData = (statement?.months.some(m => m.grossRevenue > 0) ?? false) || ytdGross > 0;
 
   // Occupancy baseline: prior year avg → YTD (if 3+ months in) → manual setting → 70%
   // Require ≥6 months with >5% occupancy so sparse/revenue-only imports don't corrupt the baseline
@@ -813,12 +873,12 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   })();
   const effectiveOccBaseline =
     prevYearOcc ??
-    (currentMonthIdx >= 2 ? ytdOccupancy : null) ??
+    (elapsed >= 2 ? ytdOccupancy : null) ??
     settings?.targetOccupancyPct ??
     70;
   const occBaselineLabel =
     prevYearOcc != null ? `${year - 1} avg` :
-    currentMonthIdx >= 2 ? 'YTD avg' :
+    elapsed >= 2 ? 'YTD avg' :
     settings?.targetOccupancyPct != null ? 'manual' : '70% default';
 
   // Revenue target controls: derive the ADR needed to hit it at the occupancy baseline
@@ -856,12 +916,36 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
       {!selMonth && (
         <div className="flex flex-col sm:flex-row sm:items-center gap-3 mb-6">
           <div className="flex flex-wrap items-center gap-1.5">
-            {([
-              ['month', 'Month'],
-              ['ttm', '12 Months'],
-              ['ytd', 'YTD'],
-              ['custom', 'Custom'],
-            ] as const).map(([id, label]) => (
+            {/* Which year. Next year already holds bookings, and a year
+                behind is the record of how it went — both are worth looking
+                at, and neither was reachable. */}
+            <div className="flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
+              <button
+                onClick={() => stepYear(-1)}
+                aria-label="Previous year"
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ‹
+              </button>
+              <span className={`text-xs font-semibold tabular-nums w-10 text-center ${
+                year === currentYear ? 'text-slate-700' : 'text-emerald-700'
+              }`}>
+                {year}
+              </span>
+              <button
+                onClick={() => stepYear(1)}
+                aria-label="Next year"
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ›
+              </button>
+            </div>
+            {/* Year to date and the trailing twelve months are both anchored
+                to today, so they say nothing about a year we are not in. */}
+            {(year === currentYear
+              ? ([['month', 'Month'], ['ttm', '12 Months'], ['ytd', 'YTD'], ['year', 'Full Year'], ['custom', 'Custom']] as const)
+              : ([['month', 'Month'], ['year', 'Full Year']] as const)
+            ).map(([id, label]) => (
               <button
                 key={id}
                 onClick={() => setPeriod(id)}
@@ -878,11 +962,16 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
               <div className="ml-1 pl-2 border-l border-slate-200">
                 <MonthStepper
                   value={`${year}-${String(viewMonthIdx + 1).padStart(2, '0')}`}
-                  onChange={m => setViewMonthIdx(Number(m.slice(5, 7)) - 1)}
-                  min={`${year}-01`}
+                  onChange={m => {
+                    // The stepper carries the year with it, so walking past
+                    // December lands in January of the next one
+                    setYear(Number(m.slice(0, 4)));
+                    setViewMonthIdx(Number(m.slice(5, 7)) - 1);
+                  }}
+                  min={`${currentYear - 3}-01`}
                   // Forward past today is allowed here, unlike the list pages:
                   // a month ahead holds confirmed bookings worth looking at.
-                  max={`${year}-12`}
+                  max={`${currentYear + 2}-12`}
                 />
               </div>
             )}
@@ -1014,7 +1103,13 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
               // not against the whole window — mid-month every layer is short of
               // a figure it still has half a month to earn.
               const tilePace = fairPace(mt.key);
-              const verdict = tilePace ? paceStatus(tilePace.pct) : null;
+              // A year nobody has lived yet cannot be behind. What it holds is
+              // what is already sold for it, and calling 15% of next year's
+              // plan "Behind" in December says the selling period is over
+              // when it has not started.
+              const verdict = ahead
+                ? { label: 'On the books', color: 'text-slate-400' }
+                : tilePace ? paceStatus(tilePace.pct) : null;
               const pctOfPlan = planShare(actual, plan);
               const on = metric === mt.key;
               return (
@@ -1078,7 +1173,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                         looks like. */}
                     <PacingRing
                       pct={pctOfPlan}
-                      color={verdict?.color === 'text-red-600' ? '#f43f5e' : '#10b981'}
+                      color={ahead ? '#94a3b8' : verdict?.color === 'text-red-600' ? '#f43f5e' : '#10b981'}
                       label={`${mt.label}: ${pctOfPlan == null ? 'no plan' : `${Math.round(pctOfPlan)}% of plan`}`}
                     />
                   </div>
@@ -1227,7 +1322,11 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
         const planRevpar = baseline != null && adrTarget != null ? (baseline / 100) * adrTarget : null;
         const revparPct = revpar != null && planRevpar != null && planRevpar > 0
           ? ((revpar - planRevpar) / planRevpar) * 100 : null;
-        const status = pacingStatus(revparPct);
+        // A year that has not started is not behind on occupancy either: what
+        // it holds is what is sold so far, against a season nobody has run yet.
+        const status = ahead
+          ? { label: 'On the books', color: 'text-slate-400' }
+          : pacingStatus(revparPct);
 
         return (
           <div className="px-5 py-4">
@@ -1356,7 +1455,10 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                   : `Bars are occupancy, faded where they are confirmed bookings rather than nights already stayed. The line is the rate per night.${targetOcc != null ? ` The dashed line is the ${targetOcc.toFixed(1)}% baseline.` : ''}`}
               </InfoTip>
             </p>
-            {targetOcc != null && (
+            {/* Year to date is today's measure, and there is no to-date in a
+                year that has not begun — it read "YTD 0.0% (−62.2pts vs
+                target)" over next summer's bookings. */}
+            {targetOcc != null && !ahead && (
               <span className={`text-xs font-semibold px-2 py-1 rounded-lg ${perfColor(occVariance ?? 0, occVariance != null ? Math.abs(occVariance) : null, true)}`}>
                 YTD {ytdOccupancy.toFixed(1)}% {occVariance != null ? `(${occVariance >= 0 ? '+' : ''}${occVariance.toFixed(1)}pts vs target)` : ''}
               </span>
