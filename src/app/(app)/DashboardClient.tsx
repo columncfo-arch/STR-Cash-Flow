@@ -264,7 +264,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   // trend from and a year to date keeps resetting every January, shrinking to
   // one month just as the comparison gets interesting. Twelve whole months
   // ending with this one is the same width all year round.
-  const [period, setPeriod] = useState<Period>('ttm');
+  const [periodChoice, setPeriod] = useState<Period>('ttm');
   // Which layer of the money the chart reports. The tiles above it are the filter.
   const [metric, setMetric] = useState<MetricKey>('grossRevenue');
   const [customFrom, setCustomFrom] = useState('');
@@ -607,13 +607,13 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   // One window drives the revenue, net income and occupancy tiles, so the whole
   // page reports the same span. Months, not days: targets and actuals are
   // monthly, so a day picker would imply precision the data does not have.
-  const periodMonths: { year: number; mi: number }[] = (() => {
-    if (period === 'month') return [{ year, mi: viewMonthIdx }];
-    if (period === 'year') return Array.from({ length: 12 }, (_, i) => ({ year, mi: i }));
-    if (period === 'ytd') return Array.from({ length: elapsed + 1 }, (_, i) => ({ year, mi: i }));
+  const monthsFor = (p: Period): { year: number; mi: number }[] => {
+    if (p === 'month') return [{ year, mi: viewMonthIdx }];
+    if (p === 'year') return Array.from({ length: 12 }, (_, i) => ({ year, mi: i }));
+    if (p === 'ytd') return Array.from({ length: elapsed + 1 }, (_, i) => ({ year, mi: i }));
     // Twelve whole months ending with the one in progress, so it reaches back
     // into last year for all but December.
-    if (period === 'ttm') {
+    if (p === 'ttm') {
       return Array.from({ length: 12 }, (_, i) => {
         const offset = currentMonthIdx - 11 + i;
         return offset < 0
@@ -630,7 +630,32 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
       }
     }
     return out;
+  };
+
+  /**
+   * The windows worth offering, which is not always all of them.
+   *
+   * In December the trailing twelve months, the year to date and the full
+   * year are the same twelve months, so the filter showed three buttons that
+   * did nothing to each other. Any window that duplicates another is dropped,
+   * and the plainest name for those months is the one kept: Full Year says
+   * what January to December is, where "12 Months" only says how many.
+   */
+  const spanOf = (p: Period) => monthsFor(p).map(m => `${m.year}-${m.mi}`).join(',');
+  const periodChoices: { id: Period; label: string }[] = (() => {
+    if (year !== currentYear) return [{ id: 'month', label: 'Month' }, { id: 'year', label: 'Full Year' }];
+    const yearSpan = spanOf('year');
+    const ytdSpan = spanOf('ytd');
+    const out: { id: Period; label: string }[] = [{ id: 'month', label: 'Month' }];
+    if (spanOf('ttm') !== yearSpan && spanOf('ttm') !== ytdSpan) out.push({ id: 'ttm', label: '12 Months' });
+    if (ytdSpan !== yearSpan) out.push({ id: 'ytd', label: 'YTD' });
+    out.push({ id: 'year', label: 'Full Year' }, { id: 'custom', label: 'Custom' });
+    return out;
   })();
+  /** A choice that is no longer offered falls back to the window that absorbed it. */
+  const period: Period = periodChoices.some(c => c.id === periodChoice) ? periodChoice : 'year';
+
+  const periodMonths: { year: number; mi: number }[] = monthsFor(period);
 
   const monthsOfYear = (y: number) => (y === year ? statement?.months : prevStatement?.months);
   const monthStmt = ({ year: y, mi }: { year: number; mi: number }) => monthsOfYear(y)?.[mi];
@@ -940,12 +965,10 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                 ›
               </button>
             </div>
-            {/* Year to date and the trailing twelve months are both anchored
-                to today, so they say nothing about a year we are not in. */}
-            {(year === currentYear
-              ? ([['month', 'Month'], ['ttm', '12 Months'], ['ytd', 'YTD'], ['year', 'Full Year'], ['custom', 'Custom']] as const)
-              : ([['month', 'Month'], ['year', 'Full Year']] as const)
-            ).map(([id, label]) => (
+            {/* Only the windows that differ from one another — see
+                `periodChoices`, which drops the duplicates December creates
+                and the to-date windows a future year cannot have. */}
+            {periodChoices.map(({ id, label }) => (
               <button
                 key={id}
                 onClick={() => setPeriod(id)}

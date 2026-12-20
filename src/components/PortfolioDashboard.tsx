@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Building2, Plus } from 'lucide-react';
@@ -56,12 +56,23 @@ interface Row {
 
 type Period = 'month' | 'ytd' | 'year' | 'custom';
 
-const PERIODS: { id: Period; label: string }[] = [
-  { id: 'month', label: 'This Month' },
-  { id: 'ytd', label: 'YTD' },
-  { id: 'year', label: 'Full Year' },
-  { id: 'custom', label: 'Custom' },
-];
+/**
+ * The windows the portfolio can be read over.
+ *
+ * Which of them are offered depends on the year: year to date is anchored to
+ * today, so it means nothing in a year we are not in, and in December it is
+ * the whole year anyway — two buttons for one set of months.
+ */
+function periodsFor(year: number, currentYear: number, elapsed: number): { id: Period; label: string }[] {
+  if (year !== currentYear) {
+    return [{ id: 'month', label: 'This Month' }, { id: 'year', label: 'Full Year' }];
+  }
+  const out: { id: Period; label: string }[] = [{ id: 'month', label: 'This Month' }];
+  // Year to date covering all twelve months is the full year, said twice
+  if (elapsed < 11) out.push({ id: 'ytd', label: 'YTD' });
+  out.push({ id: 'year', label: 'Full Year' }, { id: 'custom', label: 'Custom' });
+  return out;
+}
 
 /**
  * How a property's annual goal lands in each month.
@@ -81,12 +92,24 @@ function monthlyTargets(target: PortfolioEntry['target']): (number | null)[] {
 
 export default function PortfolioDashboard({ children }: { children?: React.ReactNode }) {
   const router = useRouter();
-  const year = new Date().getFullYear();
+  const currentYear = new Date().getFullYear();
   const monthIdx = new Date().getMonth();
   const today = new Date().getDate();
+  /**
+   * The year the portfolio is read over.
+   *
+   * Next year is already being booked, and the dashboard could only ever
+   * show this one. The property pages gained a year stepper; this is the
+   * same control over the roll-up, the chart and the table at once.
+   */
+  const [year, setYear] = useState(currentYear);
+  /** Months of the viewed year that have closed. */
+  const elapsed = year < currentYear ? 12 : year > currentYear ? 0 : monthIdx;
+  /** The year on screen has not started: nothing in it is earned yet. */
+  const ahead = year > currentYear;
 
   const [data, setData] = useState<{ currency: string; entries: PortfolioEntry[] } | null>(null);
-  const [period, setPeriod] = useState<Period>('ytd');
+  const [periodChoice, setPeriod] = useState<Period>('ytd');
   // Which way of letting the table lists. The roll-up above it is the whole
   // portfolio whatever this is set to.
   const [onlyModel, setOnlyModel] = useState<PropertyModel | 'all'>('all');
@@ -100,19 +123,52 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const [customTo, setCustomTo] = useState('');
   const [adding, setAdding] = useState(false);
 
+  const periods = periodsFor(year, currentYear, elapsed);
+  /**
+   * The window actually in force.
+   *
+   * Year to date is offered only in the current year, and only while it is
+   * not already the whole of it; a choice that is no longer offered falls
+   * back to the full year rather than leaving nothing selected. Written out
+   * of plain values so it stays a string the memos below can depend on.
+   */
+  const offersYtd = year === currentYear && elapsed < 11;
+  const offersCustom = year === currentYear;
+  const period: Period =
+    (periodChoice === 'ytd' && !offersYtd) || (periodChoice === 'custom' && !offersCustom)
+      ? 'year'
+      : periodChoice;
+
+  function stepYear(delta: number) {
+    const next = Math.min(currentYear + 2, Math.max(currentYear - 3, year + delta));
+    setYear(next);
+    // Year to date means today, so it cannot survive the move
+    if (next !== currentYear && periodChoice === 'ytd') setPeriod('year');
+  }
+
   useEffect(() => {
     fetch(`/api/portfolio?year=${year}`).then(r => r.json()).then(setData).catch(() => {});
   }, [year]);
 
-  const fmt = useMemo(() => {
+  const fmt = (() => {
     const currency = data?.currency ?? 'USD';
     return (n: number) =>
       new Intl.NumberFormat('en-US', { style: 'currency', currency, maximumFractionDigits: 0 }).format(n);
-  }, [data?.currency]);
+  })();
 
-  const monthsInWindow = useMemo(() => {
-    if (period === 'month') return [monthIdx];
-    if (period === 'ytd') return Array.from({ length: monthIdx + 1 }, (_, i) => i);
+  /**
+   * The months the window covers, as indexes into the year on screen.
+   *
+   * Not hand-memoized: the compiler does that for this component, and the
+   * dependency list this needs — a derived window, a derived year, today —
+   * is exactly the kind it refuses to preserve.
+   */
+  const monthsInWindow = ((): number[] => {
+    // Derived inside, so the dependency list stays the handful of values
+    // this really turns on
+    const closed = year < currentYear ? 12 : year > currentYear ? 0 : monthIdx;
+    if (period === 'month') return [year > currentYear ? 0 : year < currentYear ? 11 : monthIdx];
+    if (period === 'ytd') return Array.from({ length: closed + 1 }, (_, i) => i);
     if (period === 'year') return Array.from({ length: 12 }, (_, i) => i);
     // A range the wrong way round selects nothing rather than silently
     // swapping its ends, which would report a window nobody asked for
@@ -121,9 +177,9 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       const key = `${year}-${String(i + 1).padStart(2, '0')}`;
       return key >= customFrom && key <= customTo;
     });
-  }, [period, monthIdx, customFrom, customTo, year]);
+  })();
 
-  const rows: Row[] = useMemo(() => (data?.entries ?? []).map(entry => {
+  const rows: Row[] = (data?.entries ?? []).map(entry => {
     const months = monthsInWindow.map(i => entry.statement.months[i]).filter(Boolean);
     const sum = (pick: (m: typeof months[number]) => number) => months.reduce((s, m) => s + pick(m), 0);
     const nights = sum(m => m.totalNights);
@@ -195,7 +251,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       milestones: entry.leases.milestones,
       targets: layerTargets,
     };
-  }), [data, monthsInWindow, monthIdx, today, year]);
+  });
 
   /**
    * Every lease date still ahead, across the units in view, soonest first.
@@ -204,7 +260,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * to do, and a tenancy that has already ended is reported by the unit
    * reading vacant rather than by a reminder about it.
    */
-  const upcoming = useMemo(() => {
+  const upcoming = (() => {
     const from = isoDate(new Date());
     return rows
       .flatMap(r => r.milestones
@@ -212,7 +268,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         .map(m => ({ ...m, propertyId: r.id, propertyName: r.name })))
       .sort((a, b) => a.date.localeCompare(b.date))
       .slice(0, 6);
-  }, [rows]);
+  })();
 
   const totalsOf = (set: Row[]) => {
     const zero = () => ({ grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 });
@@ -252,29 +308,20 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * disagreeing only on their percentages. The top row is the portfolio now:
    * every unit, whatever the filter is set to.
    */
-  const portfolio = useMemo(() => totalsOf(rows), [rows]);
+  const portfolio = totalsOf(rows);
   /**
    * The units the lower half of the page reports on — the chart and the table
    * both. The roll-up above them is the whole portfolio whatever this is set
    * to, which is what keeps the top of the page from echoing the bottom.
    */
-  const inView = useMemo(
-    () => rowsForModel(rows, onlyModel).filter(r => !hidden.has(r.id)),
-    [rows, onlyModel, hidden],
-  );
+  const inView = rowsForModel(rows, onlyModel).filter(r => !hidden.has(r.id));
 
   /**
    * One colour per property, fixed by its place in the portfolio rather than
    * by its place in the chart — so hiding a unit never repaints the others.
    */
-  const allSeries: ChartSeries[] = useMemo(
-    () => rows.map((r, i) => ({ key: r.id, label: r.name, color: seriesColor(i) })),
-    [rows],
-  );
-  const series = useMemo(
-    () => allSeries.filter(s => inView.some(r => r.id === s.key)),
-    [allSeries, inView],
-  );
+  const allSeries: ChartSeries[] = rows.map((r, i) => ({ key: r.id, label: r.name, color: seriesColor(i) }));
+  const series = allSeries.filter(s => inView.some(r => r.id === s.key));
 
   /**
    * The year by month, each bar split by property.
@@ -283,7 +330,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * the chart reads the whole year while the tiles above report the period
    * picked for them.
    */
-  const chartData: MonthDatum[] = useMemo(() => {
+  const chartData: MonthDatum[] = (() => {
     const entries = (data?.entries ?? []).filter(e => inView.some(r => r.id === e.property.id));
     const plans = entries.map(e => {
       const annualPITI = e.target.monthlyPITI * 12;
@@ -313,16 +360,13 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         parts,
       };
     });
-  }, [data, inView, metric, monthIdx]);
+  })();
 
   // Worst cash flow first. An average hides the one unit losing money, and the
   // whole point of a portfolio view is that it cannot. Cash flow is the bottom
   // of the four layers, so ordering by anything above it only reshuffles units
   // that are already ranked by the figure that decides whether to keep them.
-  const sorted = useMemo(
-    () => [...inView].sort((a, b) => a.netIncome - b.netIncome),
-    [inView],
-  );
+  const sorted: Row[] = [...inView].sort((a, b) => a.netIncome - b.netIncome);
 
   if (!data) {
     return <div className="py-12 text-center text-sm text-slate-400">Loading…</div>;
@@ -394,7 +438,29 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         )}
         {live > 1 && (
           <div className="flex flex-wrap items-center justify-end gap-1.5">
-            {PERIODS.map(p => (
+            {/* Which year, before which window of it */}
+            <div className="flex items-center gap-1 mr-1 pr-2 border-r border-slate-200">
+              <button
+                onClick={() => stepYear(-1)}
+                aria-label="Previous year"
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ‹
+              </button>
+              <span className={`text-xs font-semibold tabular-nums w-10 text-center ${
+                year === currentYear ? 'text-slate-700' : 'text-emerald-700'
+              }`}>
+                {year}
+              </span>
+              <button
+                onClick={() => stepYear(1)}
+                aria-label="Next year"
+                className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ›
+              </button>
+            </div>
+            {periods.map(p => (
               <button
                 key={p.id}
                 onClick={() => {
@@ -462,7 +528,11 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       </p>
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
         {LAYERS.map(layer => {
-          const { pct, target, status, partial } = layerPacing(layer.key, portfolio);
+          const pacing = layerPacing(layer.key, portfolio);
+          const { pct, target, partial } = pacing;
+          // A year nobody has lived yet holds what is sold for it, not a
+          // verdict on how it went
+          const status = ahead ? { label: 'On the books', color: 'text-slate-400' } : pacing.status;
           const value = portfolio.actual[layer.key];
           const on = metric === layer.key;
           return (
