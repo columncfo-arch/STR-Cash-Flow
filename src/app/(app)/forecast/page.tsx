@@ -1,4 +1,5 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { ForecastYear, Settings, ForecastOverride } from '@/types';
 import type { ForecastBasis } from '@/lib/forecastAggregate';
@@ -9,39 +10,16 @@ import {
 } from '@/lib/returns';
 import MetricScale, { TONE_TEXT } from '@/components/MetricScale';
 import InfoTip from '@/components/InfoTip';
-import { Pencil, Check, X, Plus, Trash2, TrendingUp } from 'lucide-react';
+import { Pencil, X, Plus, Trash2, TrendingUp } from 'lucide-react';
 import {
   ComposedChart, Bar, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, Cell, ReferenceLine,
 } from 'recharts';
 
-const EXPENSE_DETAIL_KEYS: { key: string; label: string }[] = [
-  { key: 'platformFees', label: 'Platform Fees' },
-  { key: 'cleaning', label: 'Cleaning' },
-  { key: 'electric', label: 'Electric' },
-  { key: 'water', label: 'Water' },
-  { key: 'internet', label: 'Internet' },
-  { key: 'yard_care', label: 'Yard Care' },
-  { key: 'supplies', label: 'Supplies' },
-  { key: 'maintenance', label: 'Maintenance' },
-  { key: 'other', label: 'Other' },
-  { key: 'ownerTaxes', label: 'Lodging Tax (Owner Remits)' },
-];
 
 type OverrideState = { revenue: string; expenses: string; piti: string };
 
-interface AddYearDraft {
-  year: string;
-  mode: 'simple' | 'detailed';
-  revenue: string;
-  expenses: string;
-  piti: string;
-  detail: Record<string, string>;
-}
 
-function emptyAddYearDraft(defaultYear: number): AddYearDraft {
-  return { year: String(defaultYear), mode: 'simple', revenue: '', expenses: '', piti: '', detail: {} };
-}
 
 type EnrichedRow = ForecastYear & { cumulative: number };
 
@@ -81,10 +59,10 @@ export default function ForecastPage() {
   const [editingYear, setEditingYear] = useState<number | null>(null);
   const [overrideDraft, setOverrideDraft] = useState<OverrideState>({ revenue: '', expenses: '', piti: '' });
 
-  const [addYearOpen, setAddYearOpen] = useState(false);
-  const [addYearDraft, setAddYearDraft] = useState<AddYearDraft>(emptyAddYearDraft(new Date().getFullYear() - 1));
 
   const [configOpen, setConfigOpen] = useState(false);
+  /** Which reading of the projection the one chart is showing. */
+  const [chartView, setChartView] = useState<'annual' | 'cumulative' | 'equity'>('annual');
   const [configDraft, setConfigDraft] = useState<Partial<Settings>>({});
 
   const rowSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -168,41 +146,6 @@ export default function ForecastPage() {
     await load();
   }
 
-  // ── Add Prior Year ──────────────────────────────────────────────────────────
-
-  function openAddYear() {
-    const earliestRow = rows.find(r => r.type === 'actual' || r.type === 'partial');
-    const defaultYear = earliestRow ? earliestRow.year - 1 : new Date().getFullYear() - 1;
-    setAddYearDraft(emptyAddYearDraft(defaultYear));
-    setAddYearOpen(true);
-  }
-
-  async function saveAddYear() {
-    if (!settings || !addYearDraft.year) return;
-    const yr = addYearDraft.year;
-    const entry: ForecastOverride = { isManualYear: true };
-    if (addYearDraft.revenue !== '') entry.revenue = parseFloat(addYearDraft.revenue) || 0;
-    if (addYearDraft.piti !== '') entry.piti = parseFloat(addYearDraft.piti) || 0;
-
-    if (addYearDraft.mode === 'simple') {
-      if (addYearDraft.expenses !== '') entry.expenses = parseFloat(addYearDraft.expenses) || 0;
-    } else {
-      const detail: Record<string, number> = {};
-      for (const [k, v] of Object.entries(addYearDraft.detail)) {
-        if (v !== '') detail[k] = parseFloat(v) || 0;
-      }
-      if (Object.keys(detail).length > 0) entry.expenseDetail = detail;
-    }
-
-    const next: Settings = {
-      ...settings,
-      forecastOverrides: { ...(settings.forecastOverrides ?? {}), [yr]: entry },
-    };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
-    setAddYearOpen(false);
-    await load();
-  }
-
   // ── Forecast Settings ───────────────────────────────────────────────────────
 
   async function saveConfig() {
@@ -258,9 +201,6 @@ export default function ForecastPage() {
     cashFlow: r.netIncome,
     isForecast: r.type === 'forecast',
   }));
-
-  const detailTotal = Object.entries(addYearDraft.detail)
-    .reduce((s, [, v]) => s + (parseFloat(v) || 0), 0);
 
   const hasData = enriched.length > 0;
   const isPortfolio = propertyView === 'all' && properties.length > 1;
@@ -700,6 +640,23 @@ export default function ForecastPage() {
               ))}
             </div>
           </div>
+          {/* Six dashes under six different explanations is a wall, not a
+              readout. Until the property has been set up enough to compute
+              any of them, say the one thing that is true and where to fix
+              it. */}
+          {capRate == null && coc == null && coverage == null && oer == null
+            && breakEven == null && !horizonEquity ? (
+            <div className="px-5 py-8 text-center">
+              <p className="text-sm text-slate-600 font-medium mb-1">Nothing to measure the return on yet</p>
+              <p className="text-xs text-slate-400 max-w-md mx-auto">
+                These read what the property is worth, what is owed on it and what you put in. Enter them on
+                the{' '}
+                <Link href="/properties" className="text-emerald-600 hover:underline">property&rsquo;s Setup tab</Link>
+                {' '}— the loan balance, rate and term under Mortgage, the value under Asset — and the capital
+                deployed under Forecast Settings above.
+              </p>
+            </div>
+          ) : (
           <div className="grid grid-cols-2 lg:grid-cols-3">
             <ReturnTile
               label="Cap Rate"
@@ -755,32 +712,87 @@ export default function ForecastPage() {
               tip="What the property gains you beyond cash flow. Paydown is contractual and happens whatever the market does; appreciation is a forecast about a market nobody controls, so they are shown apart."
             />
           </div>
+          )}
         </section>
       )}
 
 
-      {/* ── Cumulative Cash Flow (Wealth Building) Chart ── */}
+      {/* ── One chart, three readings ──
+          Cash flow a year at a time, the same cash flow adding up, and the
+          equity underneath it were three cards stacked down the page, two of
+          them the same series drawn twice — and the table below already has
+          a Cumulative column. They are one card with a switch now. */}
       {hasData && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6">
-          <div className="flex items-start justify-between mb-1">
-            <div>
-              <h2 className="font-semibold text-slate-800 flex items-center gap-1.5">
-                Cumulative Net Cash Flow
-                <InfoTip label="What this chart shows">
-                  Total cash this property has put in your pocket, accumulating over time.
-                </InfoTip>
-              </h2>
+          <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+            <h2 className="font-semibold text-slate-800 flex items-center gap-1.5">
+              {chartView === 'annual' ? 'Net Cash Flow by Year'
+                : chartView === 'cumulative' ? 'Cumulative Net Cash Flow'
+                : 'Property Equity'}
+              <InfoTip label="What this chart shows">
+                {chartView === 'annual'
+                  ? 'Revenue less every expense and the whole mortgage payment — what hits the bank each year. Lighter bars are forecast.'
+                  : chartView === 'cumulative'
+                    ? 'The same cash flow, adding up: what the property has put in your pocket since you bought it. Solid is actual, dashed projected.'
+                    : 'Equity grows as the loan balance falls and the property appreciates. The two lines behind it are what it is worth and what is owed.'}
+              </InfoTip>
+            </h2>
+            <div className="flex items-center gap-1.5">
+              {([
+                ['annual', 'Per year'],
+                ['cumulative', 'Cumulative'],
+                ['equity', 'Equity'],
+              ] as const).map(([id, label]) => (
+                <button
+                  key={id}
+                  onClick={() => setChartView(id)}
+                  aria-pressed={chartView === id}
+                  className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                    chartView === id
+                      ? 'bg-slate-900 text-white'
+                      : 'border border-slate-200 text-slate-600 hover:border-slate-300'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            {finalRow && (
-              <div className="text-right">
-                <p className="text-xs text-slate-400">End of projection</p>
-                <p className={`text-lg font-bold ${finalRow.cumulative >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
-                  {fmt(finalRow.cumulative)}
-                </p>
-              </div>
-            )}
           </div>
 
+          {chartView === 'annual' && (
+            <>
+          <ResponsiveContainer width="100%" height={220}>
+            <ComposedChart data={annualData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+              <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
+              <XAxis dataKey="year" tick={{ fontSize: 12 }} />
+              <YAxis tick={{ fontSize: 12 }} tickFormatter={v => `$${(v / 1000).toFixed(0)}k`} />
+              <Tooltip formatter={(v: unknown) => [fmt(Number(v)), 'Net Cash Flow']} labelFormatter={(l: unknown) => `Year ${l}`} />
+              <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1.5} />
+              <Bar dataKey="cashFlow" name="Net Cash Flow" radius={[3, 3, 0, 0]}>
+                {annualData.map((d, i) => (
+                  <Cell
+                    key={i}
+                    fill={d.cashFlow >= 0
+                      ? (d.isForecast ? '#a7f3d0' : '#10b981')
+                      : (d.isForecast ? '#fecaca' : '#f87171')}
+                  />
+                ))}
+              </Bar>
+            </ComposedChart>
+          </ResponsiveContainer>
+            </>
+          )}
+
+          {chartView === 'cumulative' && (
+            <>
+              {finalRow && (
+                <p className="text-xs text-slate-400 mb-1">
+                  End of projection{' '}
+                  <span className={`font-bold text-base ${finalRow.cumulative >= 0 ? 'text-emerald-700' : 'text-red-600'}`}>
+                    {fmt(finalRow.cumulative)}
+                  </span>
+                </p>
+              )}
           <ResponsiveContainer width="100%" height={280}>
             <ComposedChart data={wealthData} margin={{ top: 16, right: 8, left: 0, bottom: 0 }}>
               <defs>
@@ -829,165 +841,141 @@ export default function ForecastPage() {
               />
             </ComposedChart>
           </ResponsiveContainer>
-          <p className="text-xs text-slate-400 mt-2">Solid = actuals · Dashed = projected</p>
-        </div>
-      )}
+              <p className="text-xs text-slate-400 mt-2">Solid = actuals · Dashed = projected</p>
+            </>
+          )}
 
-      {/* ── Annual Net Cash Flow Chart ── */}
-      {hasData && (
-        <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6">
-          <h2 className="font-semibold text-slate-800 mb-4 flex items-center gap-1.5">
-            Annual Net Cash Flow
-            <InfoTip label="What this chart shows">
-              Revenue minus all expenses and PITI — what actually hits the bank each year. Green is positive,
-              red negative, lighter bars are forecast.
-            </InfoTip>
-          </h2>
-          <ResponsiveContainer width="100%" height={220}>
-            <ComposedChart data={annualData} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+          {chartView === 'equity' && (hasEquityData ? (
+            <>
+              {equityData.length > 0 && (
+                <p className="text-xs text-slate-400 mb-1">
+                  End of projection{' '}
+                  <span className="font-bold text-base text-violet-700">{fmt(finalEquity)}</span>
+                </p>
+              )}
+          <ResponsiveContainer width="100%" height={280}>
+            <ComposedChart data={equityData} margin={{ top: 16, right: 8, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="fillEquity" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.25} />
+                  <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.03} />
+                </linearGradient>
+              </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
               <XAxis dataKey="year" tick={{ fontSize: 12 }} />
               <YAxis tick={{ fontSize: 12 }} tickFormatter={v => `$${(v / 1000).toFixed(0)}k`} />
-              <Tooltip formatter={(v: unknown) => [fmt(Number(v)), 'Net Cash Flow']} labelFormatter={(l: unknown) => `Year ${l}`} />
-              <ReferenceLine y={0} stroke="#94a3b8" strokeWidth={1.5} />
-              <Bar dataKey="cashFlow" name="Net Cash Flow" radius={[3, 3, 0, 0]}>
-                {annualData.map((d, i) => (
-                  <Cell
-                    key={i}
-                    fill={d.cashFlow >= 0
-                      ? (d.isForecast ? '#a7f3d0' : '#10b981')
-                      : (d.isForecast ? '#fecaca' : '#f87171')}
-                  />
-                ))}
-              </Bar>
+              <Tooltip
+                formatter={(value: unknown, name: unknown) => {
+                  const labels: Record<string, string> = {
+                    equity: 'Equity',
+                    propValue: 'Property Value',
+                    loanBal: 'Loan Balance',
+                  };
+                  return [fmt(Number(value)), labels[String(name)] ?? String(name)];
+                }}
+                labelFormatter={(label: unknown) => `Year ${label}`}
+              />
+              <Area
+                type="monotone"
+                dataKey="equity"
+                stroke="#8b5cf6"
+                strokeWidth={2.5}
+                fill="url(#fillEquity)"
+                name="equity"
+                dot={false}
+              />
+              <Line
+                type="monotone"
+                dataKey="propValue"
+                stroke="#10b981"
+                strokeWidth={1.5}
+                strokeDasharray="6 3"
+                name="propValue"
+                dot={false}
+              />
+              <Line
+                type="monotone"
+                dataKey="loanBal"
+                stroke="#f87171"
+                strokeWidth={1.5}
+                strokeDasharray="4 3"
+                name="loanBal"
+                dot={false}
+              />
             </ComposedChart>
           </ResponsiveContainer>
+              <p className="text-xs text-slate-400 mt-2">
+                Purple area = equity · Green dashed = property value · Red dashed = loan balance
+                {loanStructure === 'interest_only' && ' · Interest-only: balance held flat, equity builds from appreciation only'}
+                {loanStructure === 'arm' && ' · ARM: projections use current APR as a fixed-rate approximation'}
+              </p>
+            </>
+          ) : (
+            <div className="h-[260px] flex flex-col items-center justify-center text-center">
+              <p className="text-slate-600 text-sm font-medium mb-1">Nothing to project equity from yet</p>
+              <p className="text-slate-400 text-xs max-w-sm">
+                Equity is what the property is worth less what is owed on it. Enter both on the property&rsquo;s{' '}
+                <Link href="/properties" className="text-emerald-600 hover:underline">Setup tab</Link>, under Asset and
+                Mortgage.
+              </p>
+            </div>
+          ))}
         </div>
       )}
 
-      {/* ── Equity Accumulation ── */}
-      {hasEquityData ? (
+      {/* What the equity is worth beside what the cash flow is worth. Figures
+          rather than a chart, so they stay whichever view is showing. */}
+      {hasEquityData && (
         <>
-          <div className="grid grid-cols-3 gap-4 mb-6">
-            <KpiCard
-              label="Current Equity"
-              value={fmt(currentEquity)}
-              sub={`${fmt(propertyValue)} value − ${fmt(loanBalance)} loan`}
-              positive={currentEquity >= 0}
-            />
-            <KpiCard
-              label="End-of-Forecast Equity"
-              value={equityData.length > 0 ? fmt(finalEquity) : '—'}
-              sub="Principal paydown + appreciation"
-              positive={finalEquity >= 0}
-            />
-            <KpiCard
-              label="Total Projected Wealth"
-              value={fmt(totalWealth)}
-              sub="Equity + cumulative cash flow"
-              positive={totalWealth >= 0}
-              large
-            />
-          </div>
-
-          <p className="text-xs text-slate-400 mb-6">
-            {deployedCapital > 0 && (paybackYear
-              ? `${fmt(deployedCapital)} of capital back by ${paybackYear.year}, in year ${paybackYear.year - currentYear + 1}. `
-              : `${fmt(deployedCapital)} of capital is not back inside this projection. `)}
-            {annualisedReturnPct != null && (
-              <>
-                <span className={returnStatus.color}>
-                  {annualisedReturnPct >= 0 ? '' : '−'}{Math.abs(annualisedReturnPct).toFixed(1)}%/yr
-                </span>
-                {` against a ${benchmarkPct}% benchmark, counting equity and cash flow together.`}
-              </>
-            )}
-          </p>
-
-          <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6">
-            <div className="flex items-start justify-between mb-1">
-              <div>
-                <h2 className="font-semibold text-slate-800 flex items-center gap-1.5">
-                  Property Equity Projection
-                  <InfoTip label="What this chart shows">
-                    Equity grows as your property appreciates and your loan balance declines.
-                  </InfoTip>
-                </h2>
-              </div>
-              {equityData.length > 0 && (
-                <div className="text-right">
-                  <p className="text-xs text-slate-400">End of projection</p>
-                  <p className="text-lg font-bold text-violet-700">{fmt(finalEquity)}</p>
-                </div>
-              )}
-            </div>
-            <ResponsiveContainer width="100%" height={280}>
-              <ComposedChart data={equityData} margin={{ top: 16, right: 8, left: 0, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="fillEquity" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#8b5cf6" stopOpacity={0.25} />
-                    <stop offset="95%" stopColor="#8b5cf6" stopOpacity={0.03} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                <XAxis dataKey="year" tick={{ fontSize: 12 }} />
-                <YAxis tick={{ fontSize: 12 }} tickFormatter={v => `$${(v / 1000).toFixed(0)}k`} />
-                <Tooltip
-                  formatter={(value: unknown, name: unknown) => {
-                    const labels: Record<string, string> = {
-                      equity: 'Equity',
-                      propValue: 'Property Value',
-                      loanBal: 'Loan Balance',
-                    };
-                    return [fmt(Number(value)), labels[String(name)] ?? String(name)];
-                  }}
-                  labelFormatter={(label: unknown) => `Year ${label}`}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="equity"
-                  stroke="#8b5cf6"
-                  strokeWidth={2.5}
-                  fill="url(#fillEquity)"
-                  name="equity"
-                  dot={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="propValue"
-                  stroke="#10b981"
-                  strokeWidth={1.5}
-                  strokeDasharray="6 3"
-                  name="propValue"
-                  dot={false}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="loanBal"
-                  stroke="#f87171"
-                  strokeWidth={1.5}
-                  strokeDasharray="4 3"
-                  name="loanBal"
-                  dot={false}
-                />
-              </ComposedChart>
-            </ResponsiveContainer>
-            <p className="text-xs text-slate-400 mt-2">
-              Purple area = equity · Green dashed = property value · Red dashed = loan balance
-              {loanStructure === 'interest_only' && ' · Interest-only: balance held flat, equity builds from appreciation only'}
-              {loanStructure === 'arm' && ' · ARM: projections use current APR as a fixed-rate approximation'}
-            </p>
-          </div>
-        </>
-      ) : (
-        <div className="bg-slate-50 border border-dashed border-slate-300 rounded-xl p-8 text-center mb-6">
-          <p className="text-slate-600 text-sm font-medium mb-1">Equity Tracking Not Configured</p>
-          <p className="text-slate-400 text-xs">
-            Enter your property value and current loan balance in{' '}
-            <a href="/optimization" className="text-emerald-600 hover:underline">Optimization → PITI Analysis</a>
-            {' '}to unlock the equity projection chart.
-          </p>
+        <div className="grid grid-cols-3 gap-4 mb-6">
+          <KpiCard
+            label="Current Equity"
+            value={fmt(currentEquity)}
+            sub={`${fmt(propertyValue)} value − ${fmt(loanBalance)} loan`}
+            positive={currentEquity >= 0}
+          />
+          <KpiCard
+            label="End-of-Forecast Equity"
+            value={equityData.length > 0 ? fmt(finalEquity) : '—'}
+            sub="Principal paydown + appreciation"
+            positive={finalEquity >= 0}
+          />
+          <KpiCard
+            label="Total Projected Wealth"
+            value={fmt(totalWealth)}
+            sub="Equity + cumulative cash flow"
+            positive={totalWealth >= 0}
+            large
+          />
         </div>
+
+        <p className="text-xs text-slate-400 mb-6">
+          {deployedCapital > 0 && (paybackYear
+            ? `${fmt(deployedCapital)} of capital back by ${paybackYear.year}, in year ${paybackYear.year - currentYear + 1}. `
+            : `${fmt(deployedCapital)} of capital is not back inside this projection. `)}
+          {annualisedReturnPct != null && (
+            <>
+              <span className={returnStatus.color}>
+                {annualisedReturnPct >= 0 ? '' : '−'}{Math.abs(annualisedReturnPct).toFixed(1)}%/yr
+              </span>
+              {` against a ${benchmarkPct}% benchmark, counting equity and cash flow together.`}
+            </>
+          )}
+        </p>
+        <p className="text-xs text-slate-400 mb-6">
+          {deployedCapital > 0 && (paybackYear
+            ? `${fmt(deployedCapital)} of capital back by ${paybackYear.year}, in year ${paybackYear.year - currentYear + 1}. `
+            : `${fmt(deployedCapital)} of capital is not back inside this projection. `)}
+          {annualisedReturnPct != null && (
+            <>
+              <span className={returnStatus.color}>
+                {annualisedReturnPct >= 0 ? '' : '−'}{Math.abs(annualisedReturnPct).toFixed(1)}%/yr
+              </span>
+              {` against a ${benchmarkPct}% benchmark, counting equity and cash flow together.`}
+            </>
+          )}
+        </p>
+        </>
       )}
 
       {/* ── Total Return Summary ── */}
@@ -1212,101 +1200,15 @@ export default function ForecastPage() {
         </table>
       </div>
 
-      {/* ── Add Prior Year ── */}
-      {addYearOpen ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm mt-4">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="font-semibold text-slate-800">Add Prior Year</h2>
-            <button onClick={() => setAddYearOpen(false)} className="text-slate-400 hover:text-slate-600">
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-4">
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Year</label>
-              <input type="number" value={addYearDraft.year}
-                onChange={e => setAddYearDraft(d => ({ ...d, year: e.target.value }))}
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2"
-                placeholder="2024" />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">Gross Revenue ($)</label>
-              <input type="number" value={addYearDraft.revenue}
-                onChange={e => setAddYearDraft(d => ({ ...d, revenue: e.target.value }))}
-                placeholder="0" min="0"
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" />
-            </div>
-            <div>
-              <label className="text-xs text-slate-500 block mb-1">PITI Total ($)</label>
-              <input type="number" value={addYearDraft.piti}
-                onChange={e => setAddYearDraft(d => ({ ...d, piti: e.target.value }))}
-                placeholder={settings ? String(settings.monthlyPITI * 12) : '0'} min="0"
-                className="w-full text-sm border border-slate-200 rounded-lg px-3 py-2" />
-              <p className="text-[10px] text-slate-400 mt-0.5">Blank = 12 × monthly PITI</p>
-            </div>
-            <div className="flex items-end">
-              <div className="flex gap-1 bg-slate-100 rounded-lg p-1 h-fit">
-                {(['simple', 'detailed'] as const).map(m => (
-                  <button key={m} onClick={() => setAddYearDraft(d => ({ ...d, mode: m }))}
-                    className={`px-3 py-1.5 rounded text-xs font-medium capitalize transition-colors ${
-                      addYearDraft.mode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-700'
-                    }`}>
-                    {m}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {addYearDraft.mode === 'simple' ? (
-            <div className="mb-4">
-              <label className="text-xs text-slate-500 block mb-1">Total Operating Expenses ($)</label>
-              <input type="number" value={addYearDraft.expenses}
-                onChange={e => setAddYearDraft(d => ({ ...d, expenses: e.target.value }))}
-                placeholder="0" min="0"
-                className="w-48 text-sm border border-slate-200 rounded-lg px-3 py-2" />
-              <p className="text-xs text-slate-400 mt-1">All costs except PITI: cleaning, utilities, maintenance, etc.</p>
-            </div>
-          ) : (
-            <div className="mb-4">
-              <p className="text-xs text-slate-500 mb-2">Enter each expense category (all except PITI):</p>
-              <div className="grid grid-cols-2 md:grid-cols-5 gap-2">
-                {EXPENSE_DETAIL_KEYS.map(({ key, label }) => (
-                  <div key={key}>
-                    <label className="text-[10px] text-slate-500 block mb-0.5">{label}</label>
-                    <input type="number"
-                      value={addYearDraft.detail[key] ?? ''}
-                      onChange={e => setAddYearDraft(d => ({ ...d, detail: { ...d.detail, [key]: e.target.value } }))}
-                      placeholder="0" min="0"
-                      className="w-full text-sm border border-slate-200 rounded-lg px-2 py-1.5" />
-                  </div>
-                ))}
-              </div>
-              {detailTotal > 0 && (
-                <p className="text-xs text-slate-500 mt-2">
-                  Total: <span className="font-semibold">{fmt(detailTotal)}</span>
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center gap-2">
-            <button onClick={saveAddYear}
-              className="flex items-center gap-1.5 bg-emerald-600 text-white px-4 py-2 rounded-lg text-sm hover:bg-emerald-700">
-              <Check className="w-3.5 h-3.5" /> Add Year
-            </button>
-            <button onClick={() => setAddYearOpen(false)}
-              className="flex items-center gap-1.5 border border-slate-200 px-4 py-2 rounded-lg text-sm hover:bg-slate-50">
-              <X className="w-3.5 h-3.5" /> Cancel
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button onClick={openAddYear}
-          className="mt-4 flex items-center gap-2 text-sm text-slate-500 hover:text-emerald-600 transition-colors">
-          <Plus className="w-4 h-4" /> Add Prior Year Data
-        </button>
+      {/* A prior year is entered on the property it belongs to, month by
+          month, where it also shapes the plan across the year. This page
+          had a second form for the same thing that took one annual figure. */}
+      {!isPortfolio && (
+        <p className="mt-4 text-sm text-slate-500">
+          Years from before the app kept the books are entered on the{' '}
+          <Link href="/properties" className="text-emerald-600 underline font-medium">property&rsquo;s Setup tab</Link>,
+          under Historical data — month by month, which is what shapes the plan across the year.
+        </p>
       )}
 
       <p className="text-xs text-slate-400 mt-3">
