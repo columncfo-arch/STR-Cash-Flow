@@ -33,16 +33,21 @@ async function seed(userId: string, settings: Record<string, unknown>) {
 
 const scopeFor = (userId: string) => ({ userId, propertyId: DEFAULT_PROPERTY_ID });
 
-/** A payment that can be split three ways: $400 of it is escrow. */
+/**
+ * A payment the loan can explain, so escrow is the remainder.
+ *
+ * $200,000 at 6% over 30 years is $1,199.10 a month of principal and
+ * interest, so $800.90 of the $2,000 payment is tax and insurance.
+ */
 const SPLIT = {
   monthlyPITI: 2000,
-  monthlyPropertyTax: 300,
-  monthlyInsurance: 100,
   loanBalance: 200_000,
   mortgageRate: 6,
   loanTermYears: 30,
-  loanOriginalBalance: 220_000,
 };
+/** Monthly principal and interest on the loan above. */
+const P_AND_I = (200_000 * 0.005 * Math.pow(1.005, 360)) / (Math.pow(1.005, 360) - 1);
+const ESCROW_YEAR = (2000 - P_AND_I) * 12;
 
 describe('NOI with tax and insurance entered', () => {
   it('counts them as operating costs', async () => {
@@ -51,9 +56,10 @@ describe('NOI with tax and insurance entered', () => {
     await seed('noi-none', { monthlyPITI: 2000 });
     const { statement: without } = await buildAnnualStatement(scopeFor('noi-none'), 2026);
 
-    // $400 a month of the payment is tax and insurance, so NOI is $4,800 lower
-    expect(without.operatingIncome - withEscrow.operatingIncome).toBe(4_800);
-    expect(withEscrow.escrow).toBe(4_800);
+    // What the loan does not explain is tax and insurance, and NOI is lower
+    // by exactly that
+    expect(without.operatingIncome - withEscrow.operatingIncome).toBeCloseTo(ESCROW_YEAR, 6);
+    expect(withEscrow.escrow).toBeCloseTo(ESCROW_YEAR, 6);
   });
 
   it('leaves cash flow exactly where it was', async () => {
@@ -80,15 +86,10 @@ describe('NOI with tax and insurance entered', () => {
     expect(parts).toBeCloseTo(statement.piti, 6);
   });
 
-  it('charges NOI only with the escrow that was named', async () => {
-    // What the loan does not explain is larger than the tax and insurance
-    // entered — a payment can carry PMI, HOA or a shortfall nobody has
-    // itemised. Only the named part is an operating cost; the remainder
-    // stays below NOI with the loan it came from.
+  it('takes the whole remainder, there being nothing else it could be', async () => {
     await seed('noi-remainder', SPLIT);
     const { statement } = await buildAnnualStatement(scopeFor('noi-remainder'), 2026);
-    expect(statement.escrow).toBe(4_800);
-    expect(statement.mortgageTaxesInsurance).toBeGreaterThan(statement.escrow);
+    expect(statement.escrow).toBeCloseTo(statement.mortgageTaxesInsurance, 6);
     expect(statement.netIncome).toBe(60_000 - 24_000);
   });
 });
@@ -110,15 +111,15 @@ describe('NOI with a payment that cannot be split', () => {
     expect(statement.netProfit).toBe(statement.netIncome);
   });
 
-  it('takes tax and insurance even without the loan detail to split the rest', async () => {
-    // Tax and insurance are known; the balance and rate are not. NOI can
-    // still be struck properly — only interest and principal stay merged.
+  it('ignores figures left in the old tax and insurance fields', async () => {
+    // They are no longer asked for, and a stale value must not become an
+    // operating cost the payment cannot account for.
     await seed('noi-escrow-only', {
       monthlyPITI: 2000, monthlyPropertyTax: 300, monthlyInsurance: 100,
     });
     const { statement } = await buildAnnualStatement(scopeFor('noi-escrow-only'), 2026);
-    expect(statement.escrow).toBe(4_800);
-    expect(statement.operatingIncome).toBe(60_000 - 4_800);
+    expect(statement.escrow).toBe(0);
+    expect(statement.operatingIncome).toBe(60_000);
     expect(statement.netIncome).toBe(60_000 - 24_000);
   });
 });

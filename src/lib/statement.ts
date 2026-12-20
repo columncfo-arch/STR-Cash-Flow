@@ -44,7 +44,7 @@ function buildPnL(
   monthlyPITI: number,
   months: number,
   cleaningCostPerBooking: number = 0,
-  pitiSplit: PitiSplit = { interest: 0, principal: 0, taxesInsurance: monthlyPITI, stated: 0, derived: false },
+  pitiSplit: PitiSplit = { interest: 0, principal: 0, taxesInsurance: monthlyPITI, derived: false },
   leaseRevenue: number = 0,
 ): PnLSummary {
   // Rent joins gross revenue and carries no platform fee and no
@@ -95,15 +95,17 @@ function buildPnL(
    * Property tax and insurance, which are operating costs wherever they are
    * paid from.
    *
-   * They are usually paid inside the mortgage payment, and this used to put
-   * the whole payment below NOI — so NOI was struck before tax and insurance
-   * and read 20-30% high on a typical unit, with every cap rate built on it
-   * flattered to match. Only what the owner has actually entered counts: the
-   * rest of the payment is the loan's, and a payment that cannot be split
-   * leaves NOI exactly where it was rather than charging the mortgage as an
-   * operating cost.
+   * They are paid inside the mortgage payment, and this used to put the whole
+   * payment below NOI — so NOI was struck before tax and insurance and read
+   * 20-30% high on a typical unit, with every cap rate built on it flattered
+   * to match.
+   *
+   * What the loan explains is debt service; the rest of the payment is
+   * escrow. A payment the loan cannot explain, for want of a rate or a term,
+   * is not divided at all: NOI stays where it was rather than taking the
+   * whole mortgage as an operating cost.
    */
-  const escrow = pitiSplit.stated * months;
+  const escrow = (pitiSplit.derived ? pitiSplit.taxesInsurance : 0) * months;
   const operatingIncome = netRevenue - totalOperatingExpenses - escrow;
   /**
    * Profit after the costs of carrying the property, before the principal

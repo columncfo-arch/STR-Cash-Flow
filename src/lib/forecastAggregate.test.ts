@@ -2,13 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { basisFor, mergeBasis, mergeRows } from '@/lib/forecastAggregate';
 import type { ForecastYear, Settings } from '@/types';
 
+// $340,000 at 6.5% over 30 years is $2,149.12 a month of principal and
+// interest, so $650.88 of the $2,800 payment is tax and insurance.
 const settings = (over: Partial<Settings> = {}) => ({
-  monthlyPITI: 2800, propertyValue: 680_000, loanBalance: 500_000,
+  monthlyPITI: 2800, propertyValue: 680_000, loanBalance: 340_000,
   mortgageRate: 6.5, loanTermYears: 30, loanStructure: 'fixed',
-  monthlyPropertyTax: 450, monthlyInsurance: 180,
   totalCapitalDeployed: 150_000, benchmarkReturnPct: 8, propertyAppreciationPct: 3,
   ...over,
 }) as Settings;
+
+/** Monthly principal and interest on the loan above. */
+const P_AND_I = (() => {
+  const r = 0.065 / 12;
+  const g = Math.pow(1 + r, 360);
+  return (340_000 * r * g) / (g - 1);
+})();
 
 const row = (year: number, over: Partial<ForecastYear> = {}): ForecastYear => ({
   year, type: 'forecast', grossRevenue: 84_000, platformFees: 8_400,
@@ -20,19 +28,19 @@ const row = (year: number, over: Partial<ForecastYear> = {}): ForecastYear => ({
 describe('what one unit brings to the figures', () => {
   const basis = basisFor(settings(), 5);
 
-  it('takes escrow from the stated tax and insurance', () =>
-    expect(basis.annualEscrow).toBe((450 + 180) * 12));
+  it('takes escrow as whatever the loan does not explain', () =>
+    expect(basis.annualEscrow).toBeCloseTo((2800 - P_AND_I) * 12, 6));
 
   it('takes debt service as principal and interest, not the whole payment', () => {
     expect(basis.annualDebtService).toBeLessThan(2800 * 12);
-    expect(basis.annualDebtService).toBe(2800 * 12 - basis.annualEscrow!);
+    expect(basis.annualDebtService).toBeCloseTo(2800 * 12 - basis.annualEscrow!, 6);
   });
 
   it('amortises one entry per year of the horizon, plus today', () =>
     expect(basis.balanceAfter).toHaveLength(6));
 
   it('starts at what is owed now', () =>
-    expect(basis.balanceAfter[0]).toBeCloseTo(500_000, 2));
+    expect(basis.balanceAfter[0]).toBeCloseTo(340_000, 2));
 
   it('owes less each year', () => {
     for (let n = 1; n < 6; n++) {
@@ -58,7 +66,7 @@ describe('adding units together', () => {
   const both = mergeBasis([a, b], 5);
 
   it('sums what the units are worth', () => expect(both.propertyValue).toBe(900_000));
-  it('sums what is owed on them', () => expect(both.loanBalance).toBe(620_000));
+  it('sums what is owed on them', () => expect(both.loanBalance).toBe(460_000));
   it('sums the capital put in', () => expect(both.capitalDeployed).toBe(210_000));
   it('sums the escrow', () => expect(both.annualEscrow).toBe(a.annualEscrow! + b.annualEscrow!));
   it('sums the debt service', () =>

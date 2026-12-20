@@ -65,7 +65,11 @@ type Period = 'month' | 'ytd' | 'year' | 'custom';
  */
 function periodsFor(year: number, currentYear: number, elapsed: number): { id: Period; label: string }[] {
   if (year !== currentYear) {
-    return [{ id: 'month', label: 'This Month' }, { id: 'year', label: 'Full Year' }];
+    return [
+      { id: 'month', label: 'This Month' },
+      { id: 'year', label: 'Full Year' },
+      { id: 'custom', label: 'Custom' },
+    ];
   }
   const out: { id: Period; label: string }[] = [{ id: 'month', label: 'This Month' }];
   // Year to date covering all twelve months is the full year, said twice
@@ -133,17 +137,18 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * of plain values so it stays a string the memos below can depend on.
    */
   const offersYtd = year === currentYear && elapsed < 11;
-  const offersCustom = year === currentYear;
-  const period: Period =
-    (periodChoice === 'ytd' && !offersYtd) || (periodChoice === 'custom' && !offersCustom)
-      ? 'year'
-      : periodChoice;
+  const period: Period = periodChoice === 'ytd' && !offersYtd ? 'year' : periodChoice;
 
   function stepYear(delta: number) {
     const next = Math.min(currentYear + 2, Math.max(currentYear - 3, year + delta));
     setYear(next);
     // Year to date means today, so it cannot survive the move
     if (next !== currentYear && periodChoice === 'ytd') setPeriod('year');
+    // A range written in last year's months selects nothing in this one
+    if (customFrom || customTo) {
+      setCustomFrom(`${next}-01`);
+      setCustomTo(`${next}-12`);
+    }
   }
 
   useEffect(() => {
@@ -467,9 +472,12 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                   setPeriod(p.id);
                   // Opening Custom on an empty range would zero every tile, so
                   // it starts where YTD left off and is narrowed from there
-                  if (p.id === 'custom' && !customFrom && !customTo) {
+                  if (p.id === 'custom') {
+                    // Always inside the year on screen: that is the year the
+                    // figures are loaded for, and a range outside it would
+                    // select months that are not there
                     setCustomFrom(`${year}-01`);
-                    setCustomTo(`${year}-${String(monthIdx + 1).padStart(2, '0')}`);
+                    setCustomTo(`${year}-${String(ahead ? 12 : year < currentYear ? 12 : monthIdx + 1).padStart(2, '0')}`);
                   }
                 }}
                 aria-pressed={period === p.id}

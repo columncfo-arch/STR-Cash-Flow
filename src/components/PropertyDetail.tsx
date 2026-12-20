@@ -5,6 +5,7 @@ import { ArrowLeft, ChevronDown, Plus, Trash2, Wand2 } from 'lucide-react';
 import DashboardClient from '@/app/(app)/DashboardClient';
 import InfoTip from '@/components/InfoTip';
 import { PLAN_LAYERS, isEmptyPlan, proposePlan, type PlanBasis } from '@/lib/plan';
+import { monthlyPrincipalAndInterest } from '@/lib/mortgage';
 import { RECURRENCE_FREQUENCIES, frequencyLabel, everyMonths } from '@/lib/recurrence';
 import {
   EXPENSE_CATEGORIES, type Account, type AnnualStatement, type Expense,
@@ -365,8 +366,10 @@ function FinancingCard({ settings, patch, fmt }: {
   fmt: (n: number) => string;
 }) {
   const piti = settings.monthlyPITI ?? 0;
-  const escrow = (settings.monthlyPropertyTax ?? 0) + (settings.monthlyInsurance ?? 0);
-  const pAndI = piti - escrow;
+  // The loan is the computable part of the payment; what is left is tax and
+  // insurance. PITI says what is in it, so there is nothing to ask twice.
+  const pAndI = monthlyPrincipalAndInterest(settings) ?? 0;
+  const escrow = pAndI > 0 ? Math.max(0, piti - Math.min(pAndI, piti)) : 0;
 
   return (
     <Card
@@ -377,7 +380,7 @@ function FinancingCard({ settings, patch, fmt }: {
           {settings.loanBalance ? ` · ${fmt(settings.loanBalance)} owed` : ''}
           {escrow <= 0 ? ' · tax and insurance not split out' : ''}</>
         : 'no payment entered — every cost figure is revenue minus nothing'}
-      note="PITI is the whole payment. Tax and insurance are the part of it that is not the loan — split them out and the statement can report interest, escrow and principal apart, which is what makes NOI and cash flow different numbers."
+      note="PITI is the whole payment. Give the loan its balance, rate and term and the rest of the payment is tax and insurance — which is what lets the statement count them as the operating costs they are, and report interest, escrow and principal apart."
     >
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Field label="Monthly PITI" tip="Principal, interest, taxes and insurance — the whole payment that leaves the bank.">
@@ -385,12 +388,6 @@ function FinancingCard({ settings, patch, fmt }: {
         </Field>
         <Field label="Interest rate (%)">
           <NumberInput value={settings.mortgageRate} onCommit={v => patch({ mortgageRate: v })} step="0.01" placeholder="0" />
-        </Field>
-        <Field label="Property tax, monthly" tip="The T in PITI. Inside the payment, not on top of it.">
-          <NumberInput value={settings.monthlyPropertyTax} onCommit={v => patch({ monthlyPropertyTax: v })} placeholder="0" />
-        </Field>
-        <Field label="Insurance, monthly" tip="The second I in PITI. Inside the payment, not on top of it.">
-          <NumberInput value={settings.monthlyInsurance} onCommit={v => patch({ monthlyInsurance: v })} placeholder="0" />
         </Field>
         <Field label="Loan balance">
           <NumberInput value={settings.loanBalance} onCommit={v => patch({ loanBalance: v })} placeholder="0" />
@@ -415,10 +412,17 @@ function FinancingCard({ settings, patch, fmt }: {
       </div>
       {piti > 0 && (
         <p className="text-xs text-slate-400 mt-4 leading-relaxed">
-          {escrow > 0
-            ? <>Of {fmt(piti)} a month, {fmt(escrow)} is tax and insurance and {fmt(pAndI)} is principal and interest.{' '}
-              {pAndI < 0 && <span className="text-amber-700">Tax and insurance add up to more than the whole payment — one of the three is wrong.</span>}</>
-            : <>Tax and insurance are not split out, so the whole {fmt(piti)} is treated as a cost. Principal repayment builds equity rather than being spent, and cash flow cannot tell them apart until these are filled in.</>}
+          {pAndI >= piti && pAndI > 0
+            ? <span className="text-amber-700">
+                The loan implies {fmt(pAndI)} a month of principal and interest, which is the whole {fmt(piti)}{' '}
+                payment or more — so there is nothing left for tax and insurance. One of the balance, the rate,
+                the term or the payment is wrong.
+              </span>
+            : pAndI > 0
+            ? <>Of {fmt(piti)} a month, {fmt(Math.min(pAndI, piti))} is principal and interest and {fmt(escrow)} is tax
+              and insurance. NOI counts the tax and insurance; cash flow takes the whole payment.</>
+            : <>The payment cannot be taken apart until the loan has a balance, a rate and a term. Until then the
+              whole {fmt(piti)} comes off below NOI, so NOI reads high by whatever the tax and insurance come to.</>}
         </p>
       )}
     </Card>

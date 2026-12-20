@@ -31,30 +31,29 @@ describe('splitting a mortgage payment into what it costs and what it buys', () 
 
   it('says the split was derived', () => expect(split.derived).toBe(true));
 
-  describe('with tax and insurance stated', () => {
-    const stated = splitPiti({ ...loan, monthlyPropertyTax: 450, monthlyInsurance: 180 });
+  describe('tax and insurance, which nobody states', () => {
+    // PITI says in its own name what is in it. The loan is the computable
+    // part, so escrow is the remainder — asking for it separately invited a
+    // second answer to a question the payment had already answered.
+    it('is whatever the loan does not explain', () =>
+      expect(split.taxesInsurance).toBeCloseTo(3750 - pAndI, 6));
 
-    // The residual goes to escrow, never to principal: overstating equity built
-    // is the one error here that flatters the owner
-    it('treats a stated figure as a floor, not a ceiling', () =>
-      expect(stated.taxesInsurance).toBeGreaterThanOrEqual(630));
-    it('still sums back to the payment', () =>
-      expect(stated.interest + stated.principal + stated.taxesInsurance).toBeCloseTo(3750, 6));
-    it('never inflates principal by stating it', () =>
-      expect(stated.principal).toBeLessThanOrEqual(splitPiti(loan).principal + 0.01));
-    it('never claims more principal than the loan implies', () =>
-      expect(stated.principal).toBeLessThanOrEqual(pAndI + 0.01));
-  });
+    it('ignores figures entered against the old separate fields', () => {
+      const stated = splitPiti({ ...loan, monthlyPropertyTax: 450, monthlyInsurance: 180 });
+      expect(stated.taxesInsurance).toBeCloseTo(split.taxesInsurance, 6);
+      expect(stated.principal).toBeCloseTo(split.principal, 6);
+    });
 
-  describe('when tax and insurance squeeze the loan share', () => {
-    const squeezed = splitPiti({ ...loan, monthlyPropertyTax: 1500, monthlyInsurance: 500 });
+    it('is nothing at all where the payment is only the loan', () => {
+      const exact = splitPiti({ ...loan, monthlyPITI: Math.round(pAndI) });
+      expect(exact.taxesInsurance).toBeLessThan(1);
+    });
 
-    it('caps what is left for the loan', () =>
-      expect(squeezed.interest + squeezed.principal).toBeLessThanOrEqual(3750 - 2000 + 0.001));
-    it('still sums back to the payment', () =>
-      expect(squeezed.interest + squeezed.principal + squeezed.taxesInsurance).toBeCloseTo(3750, 6));
-    it('never claims more principal than the loan implies', () =>
-      expect(squeezed.principal).toBeLessThanOrEqual(pAndI + 0.01));
+    it('never lets the loan take more than the payment', () => {
+      const small = splitPiti({ ...loan, monthlyPITI: 500 });
+      expect(small.interest + small.principal).toBeLessThanOrEqual(500 + 1e-9);
+      expect(small.taxesInsurance).toBe(0);
+    });
   });
 });
 
@@ -69,10 +68,15 @@ describe('when there is not enough to split on', () => {
   it('calls the whole payment tax and insurance without loan data', () =>
     expect(splitPiti(settings()).taxesInsurance).toBeCloseTo(3750, 2));
 
-  it('does not split at a 0% rate, having no interest to separate', () =>
-    expect(splitPiti(settings({
+  it('splits a 0% loan, which is all principal and no interest', () => {
+    const free = splitPiti(settings({
       loanBalance: 120_000, mortgageRate: 0, loanTermYears: 20,
-    })).derived).toBe(false));
+    }));
+    expect(free.derived).toBe(true);
+    expect(free.interest).toBe(0);
+    expect(free.principal).toBeCloseTo(120_000 / 240, 6);
+    expect(free.taxesInsurance).toBeCloseTo(3750 - 120_000 / 240, 6);
+  });
 
   it('returns nothing at all when there is no payment', () => {
     const none = splitPiti(settings({ monthlyPITI: 0 }));

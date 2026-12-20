@@ -21,17 +21,12 @@ export interface PitiSplit {
    */
   taxesInsurance: number;
   /**
-   * The part of `taxesInsurance` the owner actually told us about: the
-   * property tax and insurance entered on the property, capped at the
-   * payment. Zero where neither has been entered.
+   * False when the loan details needed to take the payment apart are missing.
    *
-   * Separate from `taxesInsurance`, which falls back to the whole payment
-   * when the loan cannot be split — a useful thing to show, and a disastrous
-   * thing to subtract inside NOI, where it would charge the entire mortgage
-   * as an operating cost.
+   * Nothing downstream may treat `taxesInsurance` as escrow while this is
+   * false: it holds the whole payment then, which is a useful thing to show
+   * and a disastrous thing to subtract inside NOI.
    */
-  stated: number;
-  /** False when the loan details needed to separate interest from principal are missing. */
   derived: boolean;
 }
 
@@ -78,43 +73,31 @@ export function monthlyPrincipalAndInterest(settings: Settings | null): number |
  */
 export function splitPiti(settings: Settings | null): PitiSplit {
   const piti = settings?.monthlyPITI ?? 0;
-  if (piti <= 0) return { interest: 0, principal: 0, taxesInsurance: 0, stated: 0, derived: false };
+  if (piti <= 0) return { interest: 0, principal: 0, taxesInsurance: 0, derived: false };
 
-  const stated = (settings?.monthlyPropertyTax ?? 0) + (settings?.monthlyInsurance ?? 0);
-  const balance = settings?.loanBalance ?? 0;
-  const ratePct = settings?.mortgageRate ?? 0;
-  const canSplit = balance > 0 && ratePct > 0;
-
-  if (!canSplit) {
-    // Without a balance and a rate there is no way to tell interest from
-    // principal. Report what is known rather than guessing a split.
-    return {
-      interest: 0,
-      principal: 0,
-      taxesInsurance: Math.min(stated, piti) || piti,
-      stated: Math.min(stated, piti),
-      derived: false,
-    };
+  // PITI is one number and says in its own name what is in it. The loan is
+  // the part that can be computed — balance, rate and term give principal and
+  // interest exactly — so taxes and insurance are what is left of the payment
+  // once the loan has taken its share. Asking for them separately invited a
+  // second answer to a question the payment had already answered.
+  const pAndI = monthlyPrincipalAndInterest(settings);
+  if (pAndI == null) {
+    // Without the loan there is no way to tell escrow from debt service.
+    // Report the payment whole and say it is not split, rather than guessing
+    // a division every figure downstream would inherit.
+    return { interest: 0, principal: 0, taxesInsurance: piti, derived: false };
   }
 
-  const taxesInsurance = Math.min(stated, piti);
-  const forLoan = piti - taxesInsurance;
-
+  const forLoan = Math.min(pAndI, piti);
+  const ratePct = settings?.mortgageRate ?? 0;
+  const balance = settings?.loanBalance ?? 0;
   const interest = Math.min(balance * (ratePct / 100 / 12), forLoan);
-  const pAndI = monthlyPrincipalAndInterest(settings);
-  const principal = pAndI == null
-    ? Math.max(0, forLoan - interest)
-    : Math.min(Math.max(0, pAndI - interest), forLoan - interest);
 
   return {
     interest,
-    principal,
-    // Whatever the loan does not account for is tax and insurance, so the three
-    // parts still sum to the payment
-    taxesInsurance: piti - interest - principal,
-    // Only what was actually entered counts as escrow for NOI. The remainder
-    // of the payment is the loan's, and belongs below NOI with it.
-    stated: taxesInsurance,
+    principal: forLoan - interest,
+    // The remainder, and the three parts still sum to the payment
+    taxesInsurance: piti - forLoan,
     derived: true,
   };
 }
