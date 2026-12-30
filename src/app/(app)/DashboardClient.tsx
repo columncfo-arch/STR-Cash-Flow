@@ -4,7 +4,7 @@ import { AnnualStatement, Lease, MonthlyStatement, Settings, Platform } from '@/
 import StatCard from '@/components/StatCard';
 import { TrendingUp, X, Pencil, CalendarDays } from 'lucide-react';
 import { format } from 'date-fns';
-import { pacingStatus, paceStatus, planShare, yoyChange } from '@/lib/pacing';
+import { pacingStatus, paceStatus, planShare, yoyChange, yoyPoints } from '@/lib/pacing';
 import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
@@ -866,6 +866,18 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
   const periodOccActual = periodOccMonths.length
     ? periodOccMonths.reduce((s, m) => s + m.occupancyRate, 0) / periodOccMonths.length
     : null;
+
+  // The same two a year earlier, by the same arithmetic: occupancy averaged
+  // across the window's months, the rate taken over the window's nights.
+  const priorOccMonths = priorHasData
+    ? priorMonths.map(monthStmt).filter((m): m is NonNullable<typeof m> => !!m)
+    : [];
+  const priorOccActual = priorOccMonths.length
+    ? priorOccMonths.reduce((s, m) => s + m.occupancyRate, 0) / priorOccMonths.length
+    : null;
+  const priorNights = priorOccMonths.reduce((s, m) => s + m.totalNights, 0);
+  const priorGross = periodTotals.grossRevenue.prior;
+  const priorAdr = priorNights > 0 && priorGross != null ? priorGross / priorNights : null;
   // Revenue per available night, taken from its definition rather than as
   // occupancy times rate. Those two only multiply out to it while they share a
   // denominator, and they no longer do: occupancy counts the nights OF the
@@ -1497,6 +1509,8 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
       {!selMonth && hasData && (() => {
         if (periodMonths.length === 0) return null;
         const occ = periodOccActual;
+        const occYoy = yoyPoints(occ, priorOccActual);
+        const adrYoy = yoyChange(periodAdr ?? 0, periodAdr != null ? priorAdr : null);
         const baseline = displayOccTarget;
         const occVariancePts = occ != null && baseline != null ? occ - baseline : null;
 
@@ -1575,6 +1589,16 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                         </>
                       ) : 'no baseline set'}
                     </p>
+                    {/* In points, not percent: 62% against 55% is up seven
+                        points, and calling it up 12.7% overstates the move. */}
+                    {occYoy && (
+                      <p
+                        className={`text-[11px] truncate ${occYoy.color}`}
+                        title={`${priorOccActual?.toFixed(1)}% over the same months last year`}
+                      >
+                        {occYoy.label}
+                      </p>
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1 border-l border-slate-100 pl-4 sm:pl-6">
@@ -1604,6 +1628,14 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                         </>
                       ) : adr != null ? 'no rate plan set' : `no nights sold · ${periodLabel}`}
                     </p>
+                    {adrYoy && (
+                      <p
+                        className={`text-[11px] truncate ${adrYoy.color}`}
+                        title={`${fmt(priorAdr ?? 0)} a night over the same months last year`}
+                      >
+                        {adrYoy.label}
+                      </p>
+                    )}
                   </div>
 
                   <div className="min-w-0 flex-1 border-l border-slate-100 pl-4 sm:pl-6">

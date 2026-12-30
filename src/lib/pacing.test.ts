@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paceStatus, pacingStatus, planShare, yoyChange } from '@/lib/pacing';
+import { paceStatus, pacingStatus, planShare, yoyChange, yoyPoints } from '@/lib/pacing';
 
 describe('a share of plan, where 100% is exactly on plan', () => {
   // The case this was written for: a month planned to lose money that did not.
@@ -157,4 +157,35 @@ describe('comparing a window with the year before it', () => {
 
   it('stops quoting a percentage once it has stopped meaning anything', () =>
     expect(yoyChange(500_000, 100)!.label).toBe('Up sharply on last year'));
+});
+
+// ── A rate against the same window a year earlier ────────────────────────────
+describe('comparing a percentage with the year before it', () => {
+  it('reports a rise in points, not as a percentage of a percentage', () => {
+    const up = yoyPoints(62, 55)!;
+    expect(up.delta).toBeCloseTo(7, 6);
+    expect(up.label).toBe('+7.0 pts vs last year');
+    expect(up.color).toBe('text-emerald-600');
+    // The reading this exists to avoid: 62 over 55 is +12.7%, which sounds
+    // like twice the move that seven points is.
+    expect(yoyChange(62, 55)!.label).toBe('+13% vs last year');
+  });
+
+  it('reports a fall in points', () => {
+    const down = yoyPoints(48.2, 55)!;
+    expect(down.label).toBe('−6.8 pts vs last year');
+    expect(down.color).toBe('text-red-500');
+  });
+
+  it('calls a move too small to show level', () =>
+    expect(yoyPoints(62.03, 62)!.label).toBe('Level with last year'));
+
+  it('takes no view where either side is unknown', () => {
+    expect(yoyPoints(null, 55)).toBeNull();
+    expect(yoyPoints(62, null)).toBeNull();
+  });
+
+  // Zero is a real occupancy, unlike a zero denominator in a ratio
+  it('compares against a year that sold nothing', () =>
+    expect(yoyPoints(31.5, 0)!.label).toBe('+31.5 pts vs last year'));
 });

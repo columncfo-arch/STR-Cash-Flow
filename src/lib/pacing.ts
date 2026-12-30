@@ -115,3 +115,27 @@ export function yoyChange(actual: number, prior: number | null | undefined): Yoy
     color: tone,
   };
 }
+
+/**
+ * The same comparison for a figure that is already a percentage.
+ *
+ * Occupancy at 62% against 55% last year is up seven points, not up 12.7%.
+ * Both are arithmetically true and only one is what anyone means, so a rate
+ * is compared in points and never handed to `yoyChange`, whose percentage
+ * of a percentage would read as a far bigger move than it is.
+ */
+export function yoyPoints(
+  actual: number | null | undefined,
+  prior: number | null | undefined,
+): YoyChange | null {
+  if (actual == null || prior == null) return null;
+  const delta = actual - prior;
+  const shown = parseFloat(delta.toFixed(1));
+  if (shown === 0) return { pct: 0, delta: 0, label: 'Level with last year', color: 'text-slate-400' };
+  return {
+    pct: null,
+    delta,
+    label: `${shown > 0 ? '+' : '−'}${Math.abs(shown).toFixed(1)} pts vs last year`,
+    color: shown > 0 ? 'text-emerald-600' : 'text-red-500',
+  };
+}
