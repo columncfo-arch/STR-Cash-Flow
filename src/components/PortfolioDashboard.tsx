@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Building2, Plus } from 'lucide-react';
-import { pacingStatus, planShare } from '@/lib/pacing';
+import { pacingStatus, planShare, yoyChange } from '@/lib/pacing';
 import { PLAN_LAYERS, monthlyPlan, resolvePlan, type PlanKey } from '@/lib/plan';
 import { YearMonthChart, type ChartSeries, type MonthDatum } from '@/components/YearMonthChart';
 import { seriesColor } from '@/lib/seriesColors';
@@ -116,6 +116,8 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
   const ahead = year > currentYear;
 
   const [data, setData] = useState<{ currency: string; entries: PortfolioEntry[] } | null>(null);
+  /** Last year, for the comparison beside each layer. Null until it arrives, or where there is none. */
+  const [priorData, setPriorData] = useState<{ currency: string; entries: PortfolioEntry[] } | null>(null);
   const [periodChoice, setPeriod] = useState<Period>('ytd');
   // Which way of letting the table lists. The roll-up above it is the whole
   // portfolio whatever this is set to.
@@ -183,6 +185,9 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
 
   useEffect(() => {
     fetch(`/api/portfolio?year=${year}`).then(r => r.json()).then(setData).catch(() => {});
+    // The same year a twelvemonth back, so every figure on the page can say
+    // whether it is growing and not only whether it is meeting its plan
+    fetch(`/api/portfolio?year=${year - 1}`).then(r => r.json()).then(setPriorData).catch(() => setPriorData(null));
   }, [year]);
 
   const fmt = (() => {
@@ -343,6 +348,32 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
    * disagreeing only on their percentages. The top row is the portfolio now:
    * every unit, whatever the filter is set to.
    */
+  /**
+   * The window's months a year earlier, across the units in view.
+   *
+   * Only the four layers: a plan belongs to the year it was set for, so there
+   * is nothing to pace last year against — what it offers is a baseline for
+   * this year to have grown on.
+   */
+  const priorTotals: Record<LayerKey, number> | null = (() => {
+    if (!priorData) return null;
+    const ids = new Set(rows.map(r => r.id));
+    const sum: Record<LayerKey, number> =
+      { grossRevenue: 0, netRevenue: 0, operatingIncome: 0, netIncome: 0 };
+    // A portfolio that did not exist a year ago is not down by everything
+    let any = false;
+    for (const e of priorData.entries) {
+      if (!ids.has(e.property.id)) continue;
+      for (const i of monthsInWindow) {
+        const m = e.statement.months[i];
+        if (!m) continue;
+        if (m.grossRevenue !== 0 || m.totalNights !== 0 || m.leasedDays !== 0) any = true;
+        for (const { key } of LAYERS) sum[key] += m[key] ?? 0;
+      }
+    }
+    return any ? sum : null;
+  })();
+
   const portfolio = totalsOf(rows);
   /**
    * The units the lower half of the page reports on — the chart and the table
@@ -386,6 +417,11 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
       // A property with no plan contributes its actual but nothing to the
       // line, which would otherwise dip by exactly that unit every month
       const planned = plans.map(p => p[i]).filter((v): v is number => v != null);
+      // The same month last year, across the same units
+      const priorEntries = (priorData?.entries ?? []).filter(e => inView.some(r => r.id === e.property.id));
+      const prior = priorEntries.length
+        ? priorEntries.reduce((t, e) => t + (e.statement.months[i]?.[metric] ?? 0), 0)
+        : null;
       return {
         name: MONTHS[i],
         actual,
@@ -393,6 +429,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
         isCurrent: i === monthIdx,
         isForecast: i >= monthIdx,
         parts,
+        prior,
       };
     });
   })();
@@ -572,6 +609,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
           // verdict on how it went
           const status = ahead ? { label: 'On the books', color: 'text-slate-400' } : pacing.status;
           const value = portfolio.actual[layer.key];
+          const cardYoy = yoyChange(value, priorTotals?.[layer.key] ?? null);
           const on = metric === layer.key;
           return (
             // These are the chart's filter. A second row of buttons under the
@@ -610,6 +648,17 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
                     {target == null ? 'no plan set' : `of ${fmt(target)} plan`}
                     {partial && <span className="text-slate-400"> · {partial} planned</span>}
                   </p>
+                  {/* The same window a year earlier. The plan says whether the
+                      portfolio met what was asked of it; this says whether it
+                      is growing, which a plan set low cannot. */}
+                  {cardYoy && (
+                    <p
+                      className={`text-[11px] truncate ${cardYoy.color}`}
+                      title={`${fmt(priorTotals?.[layer.key] ?? 0)} over the same months in ${year - 1}`}
+                    >
+                      {cardYoy.label}
+                    </p>
+                  )}
                 </div>
                 <PacingRing
                   pct={pct}
@@ -706,7 +755,7 @@ export default function PortfolioDashboard({ children }: { children?: React.Reac
               />
             )}
             <p className="text-[11px] text-slate-400 pb-4 pt-2">
-              Dashed line is the plan. Months from {MONTHS[monthIdx]} on are what is on the books, not what has been earned.
+              Dashed line is the plan{priorTotals ? `, the grey line is ${year - 1}` : ''}. Months from {MONTHS[monthIdx]} on are what is on the books, not what has been earned.
             </p>
           </div>
         </div>

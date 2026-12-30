@@ -4,7 +4,7 @@ import { AnnualStatement, Lease, MonthlyStatement, Settings, Platform } from '@/
 import StatCard from '@/components/StatCard';
 import { TrendingUp, X, Pencil, CalendarDays } from 'lucide-react';
 import { format } from 'date-fns';
-import { pacingStatus, paceStatus, planShare } from '@/lib/pacing';
+import { pacingStatus, paceStatus, planShare, yoyChange } from '@/lib/pacing';
 import InfoTip from '@/components/InfoTip';
 import PacingRing from '@/components/PacingRing';
 import PropertySetup from '@/components/PropertySetup';
@@ -388,7 +388,11 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
    * plus whatever a custom range spans. Sorted and deduped so the fetch below
    * only runs again when the set itself changes.
    */
-  const yearsKey = [...new Set([year - 1, year, ...customYears])].sort((a, b) => a - b).join(',');
+  const yearsKey = [...new Set(
+    // The year before each one the window touches as well as the year itself:
+    // every figure on the page is read against the same months a year earlier.
+    [year, ...customYears].flatMap(y => [y - 1, y]),
+  )].sort((a, b) => a - b).join(',');
 
   useEffect(() => {
     for (const y of yearsKey.split(',').map(Number)) {
@@ -769,15 +773,49 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     return monthStmt(m)?.[key] ?? 0;
   };
 
+  /**
+   * The same window, a year earlier.
+   *
+   * Month for month rather than a flat subtraction of twelve, so a window
+   * that straddles a year boundary compares October to October and March to
+   * March. A custom range of six months is read against the same six.
+   */
+  const priorMonths = periodMonths.map(m => ({ year: m.year - 1, mi: m.mi }));
+  /**
+   * Whether last year has anything to say.
+   *
+   * A property that did not exist a year ago would otherwise show every layer
+   * up by infinity against nothing, which is not a comparison.
+   */
+  const priorHasData = priorMonths.some(m => {
+    const st = monthStmt(m);
+    return st != null && (st.grossRevenue !== 0 || st.totalNights !== 0 || st.leasedDays !== 0);
+  });
+
+  /**
+   * What to call the window a year back.
+   *
+   * A window inside one year is that year; one that straddles two is named by
+   * both, so "Oct 2025 – Mar 2026" is not labelled simply "2025".
+   */
+  const priorRangeLabel = (() => {
+    if (priorMonths.length === 0) return 'Last year';
+    const first = priorMonths[0].year;
+    const last = priorMonths[priorMonths.length - 1].year;
+    return first === last ? String(first) : `${first}–${last}`;
+  })();
+
+
   /** Every layer's actual and plan for the window, so the tiles and the chart
    *  beneath them cannot disagree about what the period earned. */
   const periodTotals = METRICS.reduce((acc, { key }) => {
     acc[key] = {
       actual: periodMonths.reduce((s, m) => s + (monthStmt(m)?.[key] ?? 0), 0),
       plan: periodMonths.reduce((s, m) => s + monthPlan(key, m), 0),
+      prior: priorHasData ? priorMonths.reduce((s, m) => s + (monthStmt(m)?.[key] ?? 0), 0) : null,
     };
     return acc;
-  }, {} as Record<MetricKey, { actual: number; plan: number }>);
+  }, {} as Record<MetricKey, { actual: number; plan: number; prior: number | null }>);
 
   const periodGrossActual = periodTotals.grossRevenue.actual;
 
@@ -947,6 +985,9 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
     // missed — which is how the months past today were already drawn, and now
     // how the one in progress is too.
     isForecast: m.year > currentYear || (m.year === currentYear && m.mi >= elapsed),
+    // The same month a year earlier, so the bars can be read against what the
+    // property did then and not only against what was asked of it.
+    prior: priorHasData ? monthStmt({ year: m.year - 1, mi: m.mi })?.[metric] ?? null : null,
   }));
 
   /**
@@ -1222,7 +1263,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
         ) : (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 px-5 py-4">
             {METRICS.map(mt => {
-              const { actual, plan } = periodTotals[mt.key];
+              const { actual, plan, prior } = periodTotals[mt.key];
               const hasPlan = plan !== 0;
               // The verdict is read against where the plan should stand by now,
               // not against the whole window — mid-month every layer is short of
@@ -1236,6 +1277,7 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                 ? { label: 'On the books', color: 'text-slate-400' }
                 : tilePace ? paceStatus(tilePace.pct) : null;
               const pctOfPlan = planShare(actual, plan);
+              const tileYoy = yoyChange(actual, prior);
               const on = metric === mt.key;
               return (
                 <button
@@ -1287,6 +1329,18 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                       {verdict && (
                         <p className={`text-[11px] font-medium truncate ${verdict.color}`}>
                           {verdict.label}
+                        </p>
+                      )}
+                      {/* The same window a year earlier. A plan says whether
+                          the period met what was asked of it; this says
+                          whether the property is growing, which a plan set
+                          too low or too high cannot. */}
+                      {tileYoy && (
+                        <p
+                          className={`text-[11px] truncate ${tileYoy.color}`}
+                          title={`${fmt(prior ?? 0)} over the same months last year`}
+                        >
+                          {tileYoy.label}
                         </p>
                       )}
                     </div>
@@ -1357,6 +1411,21 @@ export default function DashboardClient({ propertyId }: { propertyId?: string } 
                       {m.label}
                     </span>
                   ))}
+                </div>
+              )}
+              {/* Three encodings on one chart is two more than reads
+                  without naming them. Only shown once there is a second line
+                  to tell apart. */}
+              {priorHasData && (
+                <div className="flex flex-wrap gap-x-4 gap-y-1 mt-2 text-[11px] text-slate-400">
+                  <span className="flex items-center gap-1.5">
+                    <svg width="16" height="2" aria-hidden><line x1="0" y1="1" x2="16" y2="1" stroke="#475569" strokeWidth="2" strokeDasharray="4 3" /></svg>
+                    Plan
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <svg width="16" height="2" aria-hidden><line x1="0" y1="1" x2="16" y2="1" stroke="#94a3b8" strokeWidth="1.5" /></svg>
+                    {priorRangeLabel}
+                  </span>
                 </div>
               )}
               {!prevHasData && manualTarget == null && (

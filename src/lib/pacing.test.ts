@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paceStatus, pacingStatus, planShare } from '@/lib/pacing';
+import { paceStatus, pacingStatus, planShare, yoyChange } from '@/lib/pacing';
 
 describe('a share of plan, where 100% is exactly on plan', () => {
   // The case this was written for: a month planned to lose money that did not.
@@ -94,4 +94,67 @@ describe('planShare against a plan too small to divide by', () => {
     expect(planShare(70862, 70000)).toBeCloseTo(101.23, 1);
     expect(planShare(49834, 45001)).toBeCloseTo(110.74, 1);
   });
+});
+
+// ── Against the same window a year earlier ───────────────────────────────────
+describe('comparing a window with the year before it', () => {
+  it('takes no view where last year is unknown', () => {
+    expect(yoyChange(5_000, null)).toBeNull();
+    expect(yoyChange(5_000, undefined)).toBeNull();
+  });
+
+  it('reads a rise as a percentage of last year', () => {
+    const up = yoyChange(11_500, 10_000)!;
+    expect(up.pct).toBeCloseTo(15, 6);
+    expect(up.delta).toBe(1_500);
+    expect(up.label).toBe('+15% vs last year');
+    expect(up.color).toBe('text-emerald-600');
+  });
+
+  it('reads a fall with a true minus sign and the red of a miss', () => {
+    const down = yoyChange(8_000, 10_000)!;
+    expect(down.pct).toBeCloseTo(-20, 6);
+    expect(down.label).toBe('−20% vs last year');
+    expect(down.color).toBe('text-red-500');
+  });
+
+  it('keeps a decimal only while the change is small enough to need one', () => {
+    expect(yoyChange(10_250, 10_000)!.label).toBe('+2.5% vs last year');
+    expect(yoyChange(13_000, 10_000)!.label).toBe('+30% vs last year');
+  });
+
+  it('calls a change too small to show level rather than rounding it to +0%', () => {
+    const flat = yoyChange(10_004, 10_000)!;
+    expect(flat.label).toBe('Level with last year');
+    expect(flat.color).toBe('text-slate-400');
+  });
+
+  it('does not divide by a year that earned nothing', () => {
+    const fresh = yoyChange(9_000, 0)!;
+    expect(fresh.pct).toBeNull();
+    expect(fresh.delta).toBe(9_000);
+    expect(fresh.label).toBe('New this year');
+  });
+
+  it('treats nothing against nothing as level, not as new', () =>
+    expect(yoyChange(0, 0)!.label).toBe('Level with last year'));
+
+  // The trap: -2,000 against -10,000 is an $8,000 improvement. Dividing by a
+  // negative prior without taking its magnitude would report -80%, painting
+  // the best news of the year red.
+  it('calls a shrinking loss an improvement, not a fall', () => {
+    const better = yoyChange(-2_000, -10_000)!;
+    expect(better.delta).toBe(8_000);
+    expect(better.pct).toBeCloseTo(80, 6);
+    expect(better.color).toBe('text-emerald-600');
+  });
+
+  it('calls a deepening loss a fall', () => {
+    const worse = yoyChange(-15_000, -10_000)!;
+    expect(worse.pct).toBeCloseTo(-50, 6);
+    expect(worse.color).toBe('text-red-500');
+  });
+
+  it('stops quoting a percentage once it has stopped meaning anything', () =>
+    expect(yoyChange(500_000, 100)!.label).toBe('Up sharply on last year'));
 });

@@ -33,6 +33,14 @@ export type MonthDatum = {
   /** Where the month's figure came from, keyed by series id. Only for a
    *  portfolio, where the bar is a stack of properties. */
   parts?: Record<string, number>;
+  /**
+   * The same month a year earlier, where there is one.
+   *
+   * Drawn as a second line so the comparison is visible month by month and
+   * not only as one percentage above the chart: a window can be up on the
+   * year while the month in progress is well down on its counterpart.
+   */
+  prior?: number | null;
 };
 
 /**
@@ -96,6 +104,12 @@ function MonthTooltip({
         <span className="text-slate-500">{actualLabel}</span>
         <span className="font-semibold">{fmt(d.actual)}</span>
       </div>
+      {d.prior != null && (
+        <div className="flex justify-between gap-6">
+          <span className="text-slate-500">Last year</span>
+          <span className="font-medium text-slate-600">{fmt(d.prior)}</span>
+        </div>
+      )}
       {d.target == null ? (
         <p className="text-slate-400 text-xs mt-2 pt-2 border-t border-slate-100">{pendingNote}</p>
       ) : (
@@ -155,7 +169,9 @@ export function YearMonthChart({
 }) {
   // Cash flow runs below zero, and a zero line only earns its ink when
   // something crosses it
-  const hasNegative = data.some(d => d.actual < 0 || (d.target ?? 0) < 0);
+  const hasNegative = data.some(d => d.actual < 0 || (d.target ?? 0) < 0 || (d.prior ?? 0) < 0);
+  /** Only drawn where a year earlier was actually supplied. */
+  const hasPrior = data.some(d => d.prior != null);
 
   return (
     <ResponsiveContainer width="100%" height={300}>
@@ -236,6 +252,16 @@ export function YearMonthChart({
             Animation off, as on the month charts: the period toggle and the
             month drill-down swap these in and out, and redrawing on every
             click is noise. */}
+        {/* Last year, where it is being compared. Thinner and lighter than
+            the plan: the plan is what the months are judged against and has
+            to stay the line the eye goes to, while this is context. */}
+        {hasPrior && (
+          <Line
+            dataKey="prior" type="monotone"
+            stroke="#94a3b8" strokeWidth={1.5} dot={false} connectNulls
+            isAnimationActive={false}
+          />
+        )}
         <Line
           dataKey="target" type="monotone"
           stroke="#475569" strokeWidth={2} strokeDasharray="4 3" dot={false} connectNulls={false}

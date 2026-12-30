@@ -69,3 +69,49 @@ export function paceStatus(variancePct: number | null | undefined): PacingStatus
   if (shown >= -BAND_PCT) return { label: 'On Pace', color: 'text-emerald-600' };
   return { label: 'Behind', color: 'text-red-600' };
 }
+
+// ── Against the same window a year earlier ───────────────────────────────────
+
+/** How a window compares with the same window a year before. */
+export interface YoyChange {
+  /** The change as a percentage of last year, or null where none can be taken. */
+  pct: number | null;
+  /** The change in money, which is always available once there is a prior figure. */
+  delta: number;
+  /** What to call it: up, down, flat, or the first year of trading. */
+  label: string;
+  color: string;
+}
+
+/**
+ * This window against the same months a year ago.
+ *
+ * A percentage needs a prior figure with a sign to divide by. Growing from
+ * nothing is not "infinity percent" and growing from a loss to a smaller loss
+ * is not a fall, so both are reported in words and money rather than forced
+ * into a ratio that would read backwards.
+ */
+export function yoyChange(actual: number, prior: number | null | undefined): YoyChange | null {
+  if (prior == null) return null;
+  const delta = actual - prior;
+  const flat = { pct: 0, delta: 0, label: 'Level with last year', color: 'text-slate-400' };
+  const up = delta > 0;
+  const tone = up ? 'text-emerald-600' : 'text-red-500';
+
+  if (prior === 0) {
+    if (delta === 0) return flat;
+    return { pct: null, delta, label: up ? 'New this year' : 'Down from nothing', color: tone };
+  }
+  // A year that lost money is a baseline you can be above or below, but the
+  // ratio flips sign against a negative denominator and would call a recovery
+  // a fall. The magnitude is what the division is for.
+  const pct = (delta / Math.abs(prior)) * 100;
+  if (parseFloat(pct.toFixed(1)) === 0) return flat;
+  const shown = `${up ? '+' : '−'}${Math.abs(pct).toFixed(Math.abs(pct) < 10 ? 1 : 0)}%`;
+  return {
+    pct,
+    delta,
+    label: Math.abs(pct) > MAX_SHARE_PCT ? `${up ? 'Up' : 'Down'} sharply on last year` : `${shown} vs last year`,
+    color: tone,
+  };
+}
