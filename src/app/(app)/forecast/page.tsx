@@ -9,6 +9,7 @@ import {
   equityGain, netAdr, noi, operatingExpenseRatioPct, readScale, SCALES, type Scale,
 } from '@/lib/returns';
 import MetricScale, { TONE_TEXT } from '@/components/MetricScale';
+import PropertyTabs from '@/components/PropertyTabs';
 import InfoTip from '@/components/InfoTip';
 import { Pencil, X, Plus, Trash2, TrendingUp } from 'lucide-react';
 import {
@@ -80,19 +81,32 @@ export default function ForecastPage() {
       maximumFractionDigits: 0,
     }).format(n), [settings]);
 
+  /**
+   * Which unit a settings write lands on.
+   *
+   * The switcher moves the forecast between units, so everything this page
+   * saves — a row override, a growth rate, the capital deployed — has to name
+   * the unit it is for. Without that it wrote to whichever property the rest
+   * of the app happened to be on, so editing an assumption while looking at
+   * one unit changed another's.
+   */
+  const settingsUrl = (id: string) =>
+    `/api/settings${id && id !== 'all' ? `?property=${encodeURIComponent(id)}` : ''}`;
+
   async function load() {
-    const [fr, sr] = await Promise.all([
-      fetch(`/api/forecast?horizon=${horizon}${propertyView ? `&property=${encodeURIComponent(propertyView)}` : ''}`),
-      fetch('/api/settings'),
-    ]);
+    const fr = await fetch(`/api/forecast?horizon=${horizon}${propertyView ? `&property=${encodeURIComponent(propertyView)}` : ''}`);
     const fd = await fr.json();
-    const sd = await sr.json();
     setRows(fd.rows ?? []);
     setBasis(fd.basis ?? null);
     setProperties(fd.properties ?? []);
     if (!propertyView && fd.propertyId) setPropertyView(fd.propertyId);
-    setSettings(sd);
-    setConfigDraft(sd);
+    // The forecast call already read the settings of the unit it reported on.
+    // Fetching them again unscoped returned a different property's, which is
+    // how the page came to show one unit's rows against another's assumptions.
+    if (fd.settings) {
+      setSettings(fd.settings);
+      setConfigDraft(fd.settings);
+    }
   }
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -132,7 +146,7 @@ export default function ForecastPage() {
     else delete entry.piti;
 
     const next: Settings = { ...settings, forecastOverrides: { ...existing, [String(year)]: entry } };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+    await fetch(settingsUrl(propertyView), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
     setEditingYear(null);
     await load();
   }
@@ -142,7 +156,7 @@ export default function ForecastPage() {
     const existing = { ...(settings.forecastOverrides ?? {}) };
     delete existing[String(year)];
     const next: Settings = { ...settings, forecastOverrides: existing };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+    await fetch(settingsUrl(propertyView), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
     await load();
   }
 
@@ -151,7 +165,7 @@ export default function ForecastPage() {
   async function saveConfig() {
     if (!settings) return;
     const next: Settings = { ...settings, ...configDraftRef.current };
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+    await fetch(settingsUrl(propertyView), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
     setSettings(next);
     await load();
   }
@@ -160,7 +174,7 @@ export default function ForecastPage() {
     if (!settings) return;
     const next: Settings = { ...settings, ...configDraftRef.current, ...patch };
     setConfigDraft(d => ({ ...d, ...patch }));
-    await fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
+    await fetch(settingsUrl(propertyView), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(next) });
     setSettings(next);
     await load();
   }
@@ -204,6 +218,9 @@ export default function ForecastPage() {
 
   const hasData = enriched.length > 0;
   const isPortfolio = propertyView === 'all' && properties.length > 1;
+  /** The unit's own Setup tab, where the loan is described. Null across a portfolio. */
+  const setupHref = !isPortfolio && propertyView && propertyView !== 'all'
+    ? `/properties/${propertyView}` : null;
 
   // ── Equity / Amortization ─────────────────────────────────────────────────
   const propertyValue = basis?.propertyValue ?? 0;
@@ -290,6 +307,23 @@ export default function ForecastPage() {
   const annualEscrow = basis?.annualEscrow ?? null;
   const annualDebtService = basis?.annualDebtService ?? 0;
 
+  /**
+   * What the property has not been told, and what that forbids saying.
+   *
+   * A missing input is not a zero. A unit with a balance and no rate has a
+   * mortgage nobody has described, not a free one, and reporting its
+   * break-even at 0% or calling the return strong is worse than reporting
+   * nothing: the figures look like good news. So each gap withholds exactly
+   * the tiles it invalidates, and the page says which field closes it.
+   */
+  const gaps = basis?.gaps ?? { loanDetail: 0, payment: 0, value: 0, units: 0 };
+  // The payment is the whole of what the property costs to carry. Without it
+  // every cash figure is overstated by the mortgage.
+  const paymentUnknown = gaps.payment > 0;
+  // Interest, principal and escrow all come out of the loan's own schedule.
+  const loanDetailUnknown = gaps.loanDetail > 0;
+  const ofUnits = (n: number) => (gaps.units > 1 ? ` on ${n} of ${gaps.units} units` : '');
+
   const returnsRow = currentYearRow ?? finalRow;
   const returnsNoi = returnsRow ? noi({
     grossRevenue: returnsRow.grossRevenue,
@@ -315,12 +349,14 @@ export default function ForecastPage() {
     ? (returnsRow.ytdGross ?? 0) - (returnsRow.ytdPlatformFees ?? 0)
     : (returnsRow?.grossRevenue ?? 0) - (returnsRow?.platformFees ?? 0);
   const ratePerNight = netAdr(revenueForRate, nightsSold);
-  const breakEven = breakEvenOccupancyPct(
+  // Both of these are the mortgage measured against something. With no
+  // payment recorded they would report a property that costs nothing to hold.
+  const breakEven = paymentUnknown ? null : breakEvenOccupancyPct(
     (returnsRow?.operatingExpenses ?? 0) + (returnsRow?.piti ?? 0),
     ratePerNight,
   );
   const occupancyNow = nightsSold > 0 ? (nightsSold / 365) * 100 : null;
-  const coc = cashOnCashPct(returnsRow?.netIncome ?? 0, deployedCapital);
+  const coc = paymentUnknown ? null : cashOnCashPct(returnsRow?.netIncome ?? 0, deployedCapital);
   const coverage = dscr(returnsNoi, annualDebtService);
 
   // Equity gained over the horizon, split into the half that is contractual and
@@ -353,30 +389,11 @@ export default function ForecastPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
-        {/* Only where there is more than one unit to add up */}
+        {/* Every unit by name, not just the one the switcher is on: the page
+            is about comparing them, and a second property used to be
+            reachable only by leaving it. */}
         {properties.length > 1 && (
-          <div className="flex items-center gap-1.5">
-            {/* Every unit by name, not just the one the switcher is on: the
-                page is about comparing them, and a second property used to be
-                reachable only by leaving it. */}
-            {([
-              ...properties.map(p => ({ id: p.id, label: p.name || 'Property' })),
-              { id: 'all', label: 'All properties' },
-            ]).map(opt => (
-              <button
-                key={opt.id}
-                onClick={() => setPropertyView(opt.id)}
-                aria-pressed={propertyView === opt.id}
-                className={`px-3 py-2 rounded-lg text-sm font-medium transition-colors max-w-[11rem] truncate ${
-                  propertyView === opt.id
-                    ? 'bg-slate-900 text-white'
-                    : 'border border-slate-200 text-slate-600 hover:border-slate-300 bg-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
+          <PropertyTabs properties={properties} value={propertyView} onChange={setPropertyView} includeAll />
         )}
         {/* A setting belongs to one unit, so there is nothing for it to write
             to while every unit is on screen */}
@@ -640,6 +657,31 @@ export default function ForecastPage() {
               ))}
             </div>
           </div>
+          {/* What is missing, once, where it can be acted on.
+              These figures are all built out of the loan, and each tile used
+              to explain its own absence in its own words — so a property with
+              a mortgage nobody had described showed "no loan recorded" beside
+              an equity figure that plainly knew the balance. One line names
+              the fields and goes to the page that holds them. */}
+          {(loanDetailUnknown || paymentUnknown) && (
+            <div className="mx-5 mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3">
+              <p className="text-xs text-amber-900">
+                <span className="font-semibold">
+                  {[
+                    paymentUnknown && `the monthly payment${ofUnits(gaps.payment)}`,
+                    loanDetailUnknown && `the loan rate and term${ofUnits(gaps.loanDetail)}`,
+                  ].filter(Boolean).join(' and ')}
+                </span>
+                {' '}
+                {loanDetailUnknown && paymentUnknown ? 'are' : 'is'} not recorded, so the figures that depend on
+                {' '}{loanDetailUnknown && paymentUnknown ? 'them' : 'it'} are left blank rather than guessed.
+                {' '}
+                {setupHref
+                  ? <Link href={setupHref} className="font-medium underline hover:no-underline">Set {loanDetailUnknown && paymentUnknown ? 'them' : 'it'} under Mortgage on the property&rsquo;s Setup tab</Link>
+                  : <>Set {loanDetailUnknown && paymentUnknown ? 'them' : 'it'} under Mortgage on each property&rsquo;s Setup tab</>}.
+              </p>
+            </div>
+          )}
           {/* Six dashes under six different explanations is a wall, not a
               readout. Until the property has been set up enough to compute
               any of them, say the one thing that is true and where to fix
@@ -651,7 +693,7 @@ export default function ForecastPage() {
               <p className="text-xs text-slate-400 max-w-md mx-auto">
                 These read what the property is worth, what is owed on it and what you put in. Enter them on
                 the{' '}
-                <Link href="/properties" className="text-emerald-600 hover:underline">property&rsquo;s Setup tab</Link>
+                <Link href={setupHref ?? '/properties'} className="text-emerald-600 hover:underline">property&rsquo;s Setup tab</Link>
                 {' '}— the loan balance, rate and term under Mortgage, the value under Asset — and the capital
                 deployed under Forecast Settings above.
               </p>
@@ -661,7 +703,9 @@ export default function ForecastPage() {
             <ReturnTile
               label="Cap Rate"
               value={capRate != null ? `${capRate.toFixed(1)}%` : '—'}
-              sub={returnsNoi != null ? `${fmt(returnsNoi)} NOI` : 'needs loan or escrow detail'}
+              sub={returnsNoi != null ? `${fmt(returnsNoi)} NOI`
+                : loanDetailUnknown ? `loan rate and term missing${ofUnits(gaps.loanDetail)}`
+                : 'needs the loan or escrow detail'}
               scale={SCALES.capRate}
               reading={capRate}
               tip="Net operating income over what the property is worth — after operating costs, property tax and insurance, but before the mortgage. It ignores how the place was financed, which is what makes it the figure to compare against other buildings. Market rates are quoted net of management; running it yourself and taking no fee makes this read a little high. The scale is a general guide — cap rates are set by the local market more than by the building, so 5% is respectable in one city and poor in another."
@@ -669,7 +713,8 @@ export default function ForecastPage() {
             <ReturnTile
               label="Cash on Cash"
               value={coc != null ? `${coc.toFixed(1)}%` : '—'}
-              sub={deployedCapital > 0 ? `on ${fmt(deployedCapital)} invested` : 'set capital deployed'}
+              sub={paymentUnknown ? `monthly payment missing${ofUnits(gaps.payment)}`
+                : deployedCapital > 0 ? `on ${fmt(deployedCapital)} invested` : 'set capital deployed'}
               scale={SCALES.cashOnCash}
               reading={coc}
               tip="This year's cash flow over the cash actually put in. Unlike cap rate it knows about the mortgage, so it is the one that answers what your money is earning."
@@ -677,7 +722,9 @@ export default function ForecastPage() {
             <ReturnTile
               label="Debt Coverage"
               value={coverage != null ? `${coverage.toFixed(2)}×` : '—'}
-              sub={annualDebtService > 0 ? `${fmt(annualDebtService)} of principal & interest` : 'no loan recorded'}
+              sub={annualDebtService > 0 ? `${fmt(annualDebtService)} of principal & interest`
+                : loanDetailUnknown ? `loan rate and term missing${ofUnits(gaps.loanDetail)}`
+                : 'no loan recorded'}
               scale={SCALES.coverage}
               reading={coverage}
               tip="Net operating income over the principal and interest due — the figure a lender asks for when you refinance. Below 1.00 the property does not cover its own loan; most want 1.20 or better on a short let."
@@ -685,7 +732,9 @@ export default function ForecastPage() {
             <ReturnTile
               label="Operating Cost Ratio"
               value={oer != null ? `${oer.toFixed(0)}%` : '—'}
-              sub={oer != null ? `${(100 - oer).toFixed(0)}% reaches NOI` : 'needs loan or escrow detail'}
+              sub={oer != null ? `${(100 - oer).toFixed(0)}% reaches NOI`
+                : loanDetailUnknown ? `loan rate and term missing${ofUnits(gaps.loanDetail)}`
+                : 'needs the loan or escrow detail'}
               scale={SCALES.operatingCost}
               reading={oer}
               tip="Everything it takes to run the place — platform fees, operating costs, property tax and insurance — as a share of what guests paid. The mortgage is left out, being a financing decision rather than a cost of operating, so what this does not take is exactly the NOI margin. Published short-let benchmarks usually quote this without platform fees; these are in it."
@@ -693,7 +742,8 @@ export default function ForecastPage() {
             <ReturnTile
               label="Break-even Occupancy"
               value={breakEven != null ? `${breakEven.toFixed(0)}%` : '—'}
-              sub={breakEven == null ? 'needs nights sold and a rate'
+              sub={paymentUnknown ? `monthly payment missing${ofUnits(gaps.payment)}`
+                : breakEven == null ? 'needs nights sold and a rate'
                 : occupancyNow == null ? `at ${fmt(ratePerNight ?? 0)}/night`
                 : occupancyNow >= breakEven
                   ? `running at ${occupancyNow.toFixed(0)}% — covered`
@@ -705,9 +755,11 @@ export default function ForecastPage() {
             <ReturnTile
               label={`Equity in ${horizon} Years`}
               value={horizonEquity ? fmt(horizonEquity.total) : '—'}
-              sub={horizonEquity
-                ? `${fmt(horizonEquity.paydown)} paydown · ${fmt(horizonEquity.appreciation)} appreciation`
-                : 'set property value and loan balance'}
+              sub={!horizonEquity ? 'set property value and loan balance'
+                // With no schedule to amortise, the balance never moves and the
+                // paydown reads as a confident zero. It is not known to be zero.
+                : loanDetailUnknown ? `${fmt(horizonEquity.appreciation)} appreciation · paydown needs the loan rate and term`
+                : `${fmt(horizonEquity.paydown)} paydown · ${fmt(horizonEquity.appreciation)} appreciation`}
               tone={horizonEquity && horizonEquity.total < 0 ? 'text-red-600' : undefined}
               tip="What the property gains you beyond cash flow. Paydown is contractual and happens whatever the market does; appreciation is a forecast about a market nobody controls, so they are shown apart."
             />
@@ -726,7 +778,7 @@ export default function ForecastPage() {
         <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6">
           <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
             <h2 className="font-semibold text-slate-800 flex items-center gap-1.5">
-              {chartView === 'annual' ? 'Net Cash Flow by Year'
+              {chartView === 'annual' ? (paymentUnknown ? 'Income by Year, before mortgage' : 'Net Cash Flow by Year')
                 : chartView === 'cumulative' ? 'Cumulative Net Cash Flow'
                 : 'Property Equity'}
               <InfoTip label="What this chart shows">
@@ -940,11 +992,14 @@ export default function ForecastPage() {
             sub="Principal paydown + appreciation"
             positive={finalEquity >= 0}
           />
+          {/* Cumulative cash flow is half of this, and with no mortgage
+              recorded that half is overstated by the whole of it. A wealth
+              figure is the last place to let that through. */}
           <KpiCard
             label="Total Projected Wealth"
-            value={fmt(totalWealth)}
-            sub="Equity + cumulative cash flow"
-            positive={totalWealth >= 0}
+            value={paymentUnknown ? '—' : fmt(totalWealth)}
+            sub={paymentUnknown ? 'needs the monthly payment' : 'Equity + cumulative cash flow'}
+            positive={paymentUnknown ? null : totalWealth >= 0}
             large
           />
         </div>
@@ -992,6 +1047,10 @@ export default function ForecastPage() {
         const equityGainEnd = finalEquity - deployed;
         const totalReturnEnd = equityGainEnd + totalProjectedCash;
         const returnPctEnd = (totalReturnEnd / deployed) * 100;
+
+        // Every line of this is cash flow measured against capital, and cash
+        // flow that has not been charged a mortgage is not a return.
+        if (paymentUnknown) return null;
 
         return (
           <div className="bg-white rounded-xl border border-slate-200 p-6 shadow-sm mb-6">
@@ -1167,7 +1226,7 @@ export default function ForecastPage() {
                     )}
                   </td>
                   <td className="px-4 py-3 text-right text-slate-500">
-                    ({fmt(row.piti)})
+                    {paymentUnknown && !row.isManualPiti ? '—' : `(${fmt(row.piti)})`}
                     {row.isManualPiti && <span className="ml-1 text-[10px] text-amber-600">manual</span>}
                   </td>
                   <td className="px-4 py-3 text-right">

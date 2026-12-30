@@ -152,3 +152,52 @@ describe('adding units’ years together', () => {
     expect(nights[0].totalNights).toBe(442);
   });
 });
+
+// ── What the forecast has not been told ──────────────────────────────────────
+//
+// A property carrying a $315,000 balance with no rate or term reported "no
+// loan recorded" and "$0 paydown" beside an equity tile that plainly knew the
+// balance, and broke even at 0% occupancy because the payment it had never
+// been given counted as no cost at all. A missing input is not a zero, and
+// these say so explicitly rather than leaving each tile to guess.
+describe('what has not been filled in', () => {
+  it('reports nothing missing once the loan is fully described', () => {
+    const { gaps } = basisFor(settings(), 5);
+    expect(gaps).toEqual({ loanDetail: 0, payment: 0, value: 0, units: 1 });
+  });
+
+  it('flags a balance whose rate and term cannot produce a payment', () => {
+    const { gaps, annualDebtService, annualEscrow } =
+      basisFor(settings({ mortgageRate: undefined, loanTermYears: undefined }), 5);
+    expect(gaps.loanDetail).toBe(1);
+    // The old reading of this state: debt service of zero and no escrow, which
+    // the page presented as a property with no loan at all.
+    expect(annualDebtService).toBe(0);
+    expect(annualEscrow).toBeNull();
+  });
+
+  it('flags a loan with no monthly payment against it', () =>
+    expect(basisFor(settings({ monthlyPITI: 0 }), 5).gaps.payment).toBe(1));
+
+  it('does not ask a property owned outright for a payment', () => {
+    const { gaps } = basisFor(settings({ loanBalance: 0, monthlyPITI: 0 }), 5);
+    expect(gaps.payment).toBe(0);
+    expect(gaps.loanDetail).toBe(0);
+  });
+
+  it('flags a property with nothing recorded as its worth', () =>
+    expect(basisFor(settings({ propertyValue: undefined }), 5).gaps.value).toBe(1));
+
+  it('counts the units each gap affects across a portfolio', () => {
+    const merged = mergeBasis([
+      basisFor(settings(), 5),
+      basisFor(settings({ mortgageRate: undefined, loanTermYears: undefined }), 5),
+      basisFor(settings({ monthlyPITI: 0, propertyValue: undefined }), 5),
+    ], 5);
+    expect(merged.gaps).toEqual({ loanDetail: 1, payment: 1, value: 1, units: 3 });
+  });
+
+  it('keeps a whole portfolio of described loans clean', () =>
+    expect(mergeBasis([basisFor(settings(), 5), basisFor(settings(), 5)], 5).gaps)
+      .toEqual({ loanDetail: 0, payment: 0, value: 0, units: 2 }));
+});

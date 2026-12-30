@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { AnnualStatement, Settings, LoanStructure } from '@/types';
+import PropertyTabs from '@/components/PropertyTabs';
 import {
   Target, Check, DollarSign, ChevronDown, ChevronUp, AlertTriangle,
 } from 'lucide-react';
@@ -107,6 +108,17 @@ function InlineInput({ label, value, onChange, onBlur, placeholder, unit, note, 
 // ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function OptimizationPage() {
+  /**
+   * The unit this page is working on.
+   *
+   * Every figure it collects — the loan, what the place is worth, what was put
+   * into it — belongs to one property, but the page used to read and write
+   * whichever unit the rest of the app was set to. Entering a loan rate here
+   * while the app was on another unit saved it to that one, and the forecast
+   * for the property you had in mind went on reporting no loan at all.
+   */
+  const [propertyId, setPropertyId] = useState('');
+  const [properties, setProperties] = useState<{ id: string; name: string }[]>([]);
   const [statement, setStatement] = useState<AnnualStatement | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [years, setYears] = useState<number[]>([]);
@@ -140,8 +152,23 @@ export default function OptimizationPage() {
   const [scenarioTargets, setScenarioTargets] = useState<[string, string, string]>(['0', '5000', '10000']);
   const [modelInitialized, setModelInitialized] = useState(false);
 
+  /** Names the unit on every call, so nothing lands on a property by accident. */
+  const scoped = (path: string) =>
+    propertyId ? `${path}${path.includes('?') ? '&' : '?'}property=${encodeURIComponent(propertyId)}` : path;
+
+  // Which units there are, and which one to open on
   useEffect(() => {
-    fetch(`/api/income-statement?year=${year}`)
+    fetch('/api/account')
+      .then(r => r.json())
+      .then(a => {
+        setProperties(a.properties ?? []);
+        setPropertyId(prev => prev || a.activePropertyId || a.properties?.[0]?.id || '');
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    fetch(scoped(`/api/income-statement?year=${year}`))
       .then(r => r.json())
       .then(d => {
         setStatement(d.statement);
@@ -149,10 +176,11 @@ export default function OptimizationPage() {
         if (!available.includes(year)) available.push(year);
         setYears(available.sort((a, b) => b - a));
       });
-  }, [year]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [year, propertyId]);
 
   useEffect(() => {
-    fetch('/api/settings').then(r => r.json()).then((s: Settings) => {
+    fetch(scoped('/api/settings')).then(r => r.json()).then((s: Settings) => {
       setSettings(s);
       setDraftAdr(s.benchmarkAdr ? String(s.benchmarkAdr) : '');
       setDraftCleaningFee(s.benchmarkCleaningFee ? String(s.benchmarkCleaningFee) : '');
@@ -182,7 +210,8 @@ export default function OptimizationPage() {
         ]);
       }
     });
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [propertyId]);
 
   // Seed sensitivity model from real data for fields the user hasn't saved yet
   useEffect(() => {
@@ -249,7 +278,7 @@ export default function OptimizationPage() {
   async function saveSection(section: string, patch: Partial<Settings>) {
     if (!settings) return;
     const updated = { ...settings, ...patch };
-    await fetch('/api/settings', {
+    await fetch(scoped('/api/settings'), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(updated),
     });
     setSettings(updated);
@@ -484,10 +513,13 @@ export default function OptimizationPage() {
           </h1>
           <p className="text-slate-500 text-sm mt-1">{settings?.propertyName}</p>
         </div>
-        <select value={year} onChange={e => setYear(parseInt(e.target.value))}
-          className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white">
-          {years.map(y => <option key={y} value={y}>{y}</option>)}
-        </select>
+        <div className="flex items-center gap-2">
+          <PropertyTabs properties={properties} value={propertyId} onChange={setPropertyId} />
+          <select value={year} onChange={e => setYear(parseInt(e.target.value))}
+            className="text-sm border border-slate-200 rounded-lg px-3 py-2 bg-white">
+            {years.map(y => <option key={y} value={y}>{y}</option>)}
+          </select>
+        </div>
       </div>
 
       {!hasData && (

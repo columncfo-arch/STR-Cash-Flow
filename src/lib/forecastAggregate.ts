@@ -6,8 +6,27 @@
 // payment, an amortisation schedule, a growth assumption — is worked out per
 // unit first and only then summed.
 
-import { balanceAfterMonths, splitPiti } from '@/lib/mortgage';
+import { balanceAfterMonths, monthlyPrincipalAndInterest, splitPiti } from '@/lib/mortgage';
 import type { ForecastYear, Settings } from '@/types';
+
+/**
+ * What the forecast has not been told, and so may not report on.
+ *
+ * Every figure here is derived from the loan, and a missing input is not a
+ * zero: a property with a mortgage nobody has described does not have free
+ * debt. Counting the units each gap affects lets the page name what to fill
+ * in and withhold the figures that would otherwise read as good news.
+ */
+export interface BasisGaps {
+  /** Units carrying a balance whose rate or term is absent, so no payment can be derived from it. */
+  loanDetail: number;
+  /** Units with a loan but no monthly payment recorded, which overstates every cash figure. */
+  payment: number;
+  /** Units with nothing recorded as the property's worth. */
+  value: number;
+  /** How many units these counts are out of. */
+  units: number;
+}
 
 /** What the returns on a forecast are measured against. */
 export interface ForecastBasis {
@@ -27,12 +46,17 @@ export interface ForecastBasis {
   annualDebtService: number;
   /** What is still owed n years out, summed. The index is years from now. */
   balanceAfter: number[];
+  /** What has not been filled in, so the page can say so rather than imply a zero. */
+  gaps: BasisGaps;
 }
 
 /** What one unit brings to the figures the forecast page reports. */
 export function basisFor(settings: Settings, horizon: number): ForecastBasis {
   const piti = splitPiti(settings);
+  // Kept only for data entered before the payment became a single field; it is
+  // no longer asked for anywhere, so for anything entered since it is zero.
   const stated = (settings.monthlyPropertyTax ?? 0) + (settings.monthlyInsurance ?? 0);
+  const hasLoan = (settings.loanBalance ?? 0) > 0;
   return {
     propertyValue: settings.propertyValue ?? 0,
     loanBalance: settings.loanBalance ?? 0,
@@ -42,6 +66,16 @@ export function basisFor(settings: Settings, horizon: number): ForecastBasis {
     annualEscrow: piti.derived ? piti.taxesInsurance * 12 : stated > 0 ? stated * 12 : null,
     annualDebtService: (piti.interest + piti.principal) * 12,
     balanceAfter: Array.from({ length: horizon + 1 }, (_, n) => balanceAfterMonths(settings, n * 12)),
+    gaps: {
+      // A balance with no rate or term cannot be turned into a payment, and
+      // without a payment there is no interest, no principal and no escrow.
+      loanDetail: hasLoan && monthlyPrincipalAndInterest(settings) == null ? 1 : 0,
+      // Only a concern where there is a loan to pay: a property owned outright
+      // is not missing anything by having no monthly payment.
+      payment: hasLoan && !((settings.monthlyPITI ?? 0) > 0) ? 1 : 0,
+      value: (settings.propertyValue ?? 0) > 0 ? 0 : 1,
+      units: 1,
+    },
   };
 }
 
@@ -62,6 +96,12 @@ export function mergeBasis(parts: ForecastBasis[], horizon: number): ForecastBas
     annualDebtService: sum(p => p.annualDebtService),
     balanceAfter: Array.from({ length: horizon + 1 }, (_, n) =>
       parts.reduce((s, p) => s + (p.balanceAfter[n] ?? 0), 0)),
+    gaps: {
+      loanDetail: sum(p => p.gaps.loanDetail),
+      payment: sum(p => p.gaps.payment),
+      value: sum(p => p.gaps.value),
+      units: sum(p => p.gaps.units),
+    },
   };
 }
 
