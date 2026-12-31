@@ -45,6 +45,29 @@ export function overlaps(a: DatedStay, b: DatedStay): boolean {
 /** A stay whose channel is known, so a clash can be told apart from a ghost. */
 export interface ChannelStay extends DatedStay {
   platform: string;
+  /**
+   * What the stay sold, where it is known.
+   *
+   * A row holding nights for nothing is a block on the calendar rather than a
+   * guest: an owner closing dates off, or a channel manager shutting one
+   * channel because another sold the night. Absent means unknown, and an
+   * unknown stay is taken to be a real one.
+   */
+  income?: number;
+}
+
+/**
+ * Does this row represent a guest, or merely nights held?
+ *
+ * Airbnb publishes blocked dates as events named "Not available", and a sync
+ * stores them beside the reservations. They are the reason a block can span
+ * two months: nothing about them is a booking except their shape. Every other
+ * reading in the app already skips rows that sold nothing — occupancy, the
+ * rate per night, the calendar — and clashes are no different. A block over a
+ * reservation is a channel manager doing its job, not two guests at one door.
+ */
+function sellsNights(stay: ChannelStay): boolean {
+  return stay.income == null || stay.income > 0;
 }
 
 export interface ClashReport<T> {
@@ -81,7 +104,7 @@ export function classifyClashes<T extends ChannelStay>(stays: readonly T[]): Cla
   const crossChannel = new Set<T>();
   const sameChannel = new Set<T>();
 
-  for (const cluster of overlapClusters(stays)) {
+  for (const cluster of overlapClusters(stays.filter(sellsNights))) {
     // Clusters are a handful of stays at most, so comparing every pair is
     // cheaper than any index that would avoid it.
     for (let i = 0; i < cluster.length; i++) {

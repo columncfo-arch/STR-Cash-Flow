@@ -183,3 +183,47 @@ describe('which clashes are real', () => {
   it('reports nothing for an empty calendar', () =>
     expect(classifyClashes([])).toEqual({ sameChannel: [], crossChannel: [] }));
 });
+
+// ── Nights held, not sold ────────────────────────────────────────────────────
+//
+// March 2027 on a real calendar: an Airbnb block named "Not available" running
+// 1 March to 2 May, with two ordinary guests inside it who never touch each
+// other. Every row in the month came back shaded red as a cross-channel double
+// booking — three findings, none of them real. The block chained two unrelated
+// stays into one cluster, and because its channel differed from theirs the
+// clash was classified as the alarming kind.
+describe('a block is not a booking', () => {
+  const block = { checkIn: '2027-03-01', checkOut: '2027-05-02', platform: 'airbnb', income: 0 };
+  const ashley = { checkIn: '2027-03-03', checkOut: '2027-03-06', platform: 'vrbo', income: 900 };
+  const stefanie = { checkIn: '2027-03-12', checkOut: '2027-03-15', platform: 'vrbo', income: 870 };
+
+  it('finds nothing wrong with two guests inside a long block', () => {
+    const { sameChannel, crossChannel } = classifyClashes([block, ashley, stefanie]);
+    expect(crossChannel).toEqual([]);
+    expect(sameChannel).toEqual([]);
+  });
+
+  it('does not chain stays together through a block that spans them', () =>
+    expect(overlapClusters([block, ashley, stefanie].filter(s => s.income > 0))).toEqual([]));
+
+  it('still catches two paying guests on different channels', () => {
+    const clash = { checkIn: '2027-03-04', checkOut: '2027-03-08', platform: 'airbnb', income: 1200 };
+    const { crossChannel } = classifyClashes([block, ashley, clash]);
+    expect(crossChannel).toHaveLength(2);
+    expect(crossChannel).toEqual(expect.arrayContaining([ashley, clash]));
+    // The block is not one of the two, though it covers both
+    expect(crossChannel).not.toContain(block);
+  });
+
+  it('still catches a ghost left behind on one channel', () => {
+    const live = { checkIn: '2027-03-03', checkOut: '2027-03-06', platform: 'vrbo', income: 900 };
+    const ghost = { checkIn: '2027-03-04', checkOut: '2027-03-07', platform: 'vrbo', income: 880 };
+    expect(classifyClashes([block, live, ghost]).sameChannel).toHaveLength(2);
+  });
+
+  it('treats a stay that never said what it earned as a real one', () => {
+    const a = { checkIn: '2027-03-03', checkOut: '2027-03-06', platform: 'vrbo' };
+    const b = { checkIn: '2027-03-04', checkOut: '2027-03-08', platform: 'airbnb' };
+    expect(classifyClashes([a, b]).crossChannel).toHaveLength(2);
+  });
+});
